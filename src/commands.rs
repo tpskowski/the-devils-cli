@@ -53,9 +53,14 @@ pub fn run(cli: Cli) -> Result<Output> {
                 .map(|s| field(s, "id"))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let gm = if s["cli"]["gm"] == true {
+                " · GM commands supported"
+            } else {
+                ""
+            };
             Ok(Output::new(
                 format!(
-                    "{} · {ready} · {keys}\nOffered systems: {}",
+                    "{} · {ready} · {keys}{gm}\nOffered systems: {}",
                     api.base,
                     if ids.is_empty() { "none" } else { &ids }
                 ),
@@ -92,7 +97,8 @@ pub fn run(cli: Cli) -> Result<Output> {
         }
         Command::Room(op) => room(&api, op, cli.json),
         Command::Campaign(op) => crate::campaign::run(&api, target.selector(), op, cli.json),
-        Command::Library(op) => library(&api, op),
+        Command::Library(op) => library(&api, op, cli.json),
+        Command::Gm(op) => crate::gm::run(&api, target.web_url.as_deref(), op, cli.json),
         Command::Map(op) => display(&api, "map", op),
         Command::Scene(op) => display(&api, "scene", op),
         Command::Admin(Admin::System(op)) => system(&api, op, cli.json),
@@ -216,6 +222,19 @@ fn room(api: &Api, op: Room, json_mode: bool) -> Result<Output> {
                         field(entry, "label")
                     ));
                 }
+                if let Some(rules) = data["system"]["optionalRules"].as_array() {
+                    for rule in rules {
+                        let id = field(rule, "id");
+                        let state = if rule["required"] == true {
+                            "required"
+                        } else if r["rules"][&id] == true {
+                            "on"
+                        } else {
+                            "off"
+                        };
+                        text.push(format!("{state}  {} ({id})", field(rule, "label")));
+                    }
+                }
             } else {
                 for entry in rows(&data, "members")? {
                     text.push(format!(
@@ -227,6 +246,7 @@ fn room(api: &Api, op: Room, json_mode: bool) -> Result<Output> {
             }
             Ok(Output::new(lines(text), data))
         }
+        Room::Manage(op) => crate::gm::room(api, op, json_mode),
         Room::Set {
             target,
             theme,
@@ -234,6 +254,10 @@ fn room(api: &Api, op: Room, json_mode: bool) -> Result<Output> {
             calendar,
             music,
             map_notation,
+            rule,
+            dice_3d,
+            dice_theme,
+            show_other_room_characters,
         } => {
             let mut patch = json!({});
             for (key, val) in [
@@ -241,6 +265,8 @@ fn room(api: &Api, op: Room, json_mode: bool) -> Result<Output> {
                 ("calendarEnabled", calendar),
                 ("mapNotationEnabled", map_notation),
                 ("musicEnabled", music),
+                ("dice3dEnabled", dice_3d),
+                ("showOtherRoomCharacters", show_other_room_characters),
             ] {
                 if let Some(s) = val {
                     patch[key] = json!(matches!(s, Switch::On));
@@ -248,6 +274,19 @@ fn room(api: &Api, op: Room, json_mode: bool) -> Result<Output> {
             }
             if let Some(theme) = theme {
                 patch["theme"] = json!(theme);
+            }
+            if let Some(theme) = dice_theme {
+                patch["dice3dTheme"] = json!(theme);
+            }
+            for entry in rule {
+                let (id, value) = entry
+                    .split_once('=')
+                    .filter(|(id, value)| !id.is_empty() && matches!(*value, "on" | "off"))
+                    .ok_or_else(|| Error::usage("Use --rule ID=on or --rule ID=off."))?;
+                if patch["rules"].get(id).is_some() {
+                    return Err(Error::usage("Specify each rule once."));
+                }
+                patch["rules"][id] = json!(value == "on");
             }
             if patch == json!({}) {
                 return Err(Error::usage("Select a setting. See tdt room set --help."));
@@ -295,8 +334,9 @@ fn room(api: &Api, op: Room, json_mode: bool) -> Result<Output> {
         }
     }
 }
-fn library(api: &Api, op: Library) -> Result<Output> {
+fn library(api: &Api, op: Library, json_mode: bool) -> Result<Output> {
     match op {
+        Library::Manage(op) => crate::gm::library(api, op, json_mode),
         Library::List(t) => {
             let data = api.get(&format!("/rooms/{}/media", t.room))?;
             let mut text = vec![format!(
@@ -323,18 +363,14 @@ fn library(api: &Api, op: Library) -> Result<Output> {
             Ok(Output::new(lines(text), data))
         }
         Library::Upload { file, kind, target } => {
-            let mime = match file
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase()
-                .as_str()
+            let mime = if matches!(kind, Kind::Reference)
+                && file
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("md"))
             {
-                "png" => "image/png",
-                "jpg" | "jpeg" => "image/jpeg",
-                "webp" => "image/webp",
-                "md" if matches!(kind, Kind::Reference) => "text/markdown",
-                _ => return Err(Error::usage("Choose PNG, JPEG, WebP or a .md reference.")),
+                "text/markdown"
+            } else {
+                crate::api::image_mime(&file)?
             };
             let form = Form::new()
                 .text("kind", choice(&kind))

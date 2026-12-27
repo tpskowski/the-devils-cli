@@ -64,6 +64,165 @@ tdt scene clear --room 12
 
 `toybox` is the test fixture. Pick an offered ID from `status` on your own host. Joined rooms and configurable rooms can differ. Use `room show` for a joined room's roster and `room config` to see available features. `room set` also takes `--theme <id>` and only sends fields you specify. The Library accepts PNG, JPEG and WebP. Only references accept Markdown. See `tdt docs gm/room-config --open`.
 
+## GM commands
+
+Run `tdt status --json` and check that `cli.gm` is true. A server with only CLI keys v1 can still handle the original room, campaign and media commands. The additional GM routes require a GM seat in the target room. `--view-private` cannot replace that membership. Use `tdt room list` to check your role. A key that already exists gains access to the new operations in rooms its owner runs. Revoke keys you no longer trust before upgrading the server.
+
+Every example uses a numeric room ID. Use `--json` for complete records and machine-readable results. For JSON and Markdown inputs, give a UTF-8 file path or `-` to read stdin. Pass `--room` only once. Each JSON file contains **one object**. Use the fields shown below, without the response wrapper such as `npc` or `page`. Destructive commands ask for confirmation. In scripts pass `--yes` after checking the host and IDs. Run `tdt <command> <action> --help` for options.
+
+### Players and characters
+
+```sh
+tdt player list --room 12
+tdt player invite alice --room 12
+tdt player invitations --room 12
+tdt player revoke 9 --room 12
+tdt player candidates --room 12
+tdt player add 17 --room 12
+tdt character create hero.json --room 12
+tdt character list --room 12 --json
+tdt character show 4 --room 12 --json
+tdt character fields 4 fields.json --room 12
+tdt character update 4 hero-edit.json --room 12
+tdt character portrait 4 hero.webp --room 12
+tdt character assign 4 17 --room 12
+tdt character unassign 4 --room 12
+tdt player remove 17 --room 12
+```
+
+Invite a **new username** or add an **existing account ID** from `candidates`. An invitation creates an account and returns a secret, single-use URL. Keep it out of logs. Revoking a pending invitation invalidates the link. Removing a membership leaves the account intact.
+
+`hero.json` can be as small as `{"name":"Vale"}`. Characters start in the unassigned pool unless you specify `"unassigned":false`. To rename one, use `{"name":"Captain Vale"}`. **Supplying `sheet` replaces the sheet**, so start with the full sheet from `character show`. The system definition is in `character list --json`. Assignment requires a player already seated in this room, and linked sheets travel together. `character clear-portrait` removes the image. `character delete` permanently deletes the character. Run delete and unassign only in the home room of the character and any linked sheet.
+
+For a partial change use `character fields` with a file such as `{"hpCurrent":3}`. It changes only existing top-level keys. An array or object supplied as a field replaces that entire value. When you edit an inventory list, changed and removed slots lose their old weapon overrides. Unchanged slots keep theirs unless you also supply the override array.
+
+### NPCs and encounters
+
+```sh
+tdt npc catalog --room 12 --json
+tdt npc from-catalog "Tin Rat" --room 12
+tdt npc create goblin.json --room 12
+tdt npc list --room 12
+tdt npc reveal 8 --room 12
+tdt npc hide 8 --room 12
+tdt npc copy-to 8 --room 12 --to-room 14
+tdt encounter create "At the gate" --room 12
+tdt encounter add-zone 5 "Doorway" --room 12
+tdt encounter add 5 combatant.json --room 12
+tdt encounter show 5 --room 12 --json
+tdt encounter activate 5 --room 12
+tdt encounter initiative 5 --room 12
+tdt encounter combatant 5 31 change.json --room 12
+tdt encounter deactivate 5 --room 12
+```
+
+| File | Example input |
+| --- | --- |
+| `goblin.json` | `{"name":"Goblin","notes":"Guards the gate","statblock":{"hp":6}}` |
+| `combatant.json` | `{"kind":"npc","npcId":8}` |
+| `change.json` | `{"hpCurrent":2,"conditions":"Dazed","zoneId":3}` |
+
+Use your system's statblock keys from `npc catalog --json`. `npc update ID FILE` needs name and notes. `npc template KEY FILE` also needs a statblock and uses the catalogue's `catalogKey`. `npc clone` makes another copy, `npc spawned` lists live combatants and `npc delete` removes a room NPC. Copying NPCs or items requires matching systems and GM membership in **both** rooms.
+
+For a character or hireling, use `kind` with `characterId` or `hirelingId`. The ID used to edit a combatant comes from `encounter show` and can differ from its source NPC ID. Use `encounter update ID FILE` with `{"display":"map","mediaId":47}` for a map or `{"display":"zones"}` for zones. The encounter map can be seen by players independently of Library visibility. Activating a different encounter requires `--yes` if one is already active.
+
+Other controls include `zone`, `order-zones`, `remove-zone`, `remove`, `side`, `opening-saves`, `clear-saves` and `delete`. Initiative, card actions, reaction turns and DCC round advancement depend on the room's system. Use `tdt encounter --help` for details.
+
+### Wiki and calendar
+
+```sh
+tdt room set --room 12 --wiki on --calendar on
+tdt wiki folder-create Places --room 12
+tdt wiki push gate.md --title "North gate" --folder 2 --room 12
+tdt wiki search "North gate" --room 12
+tdt wiki show north-gate --room 12 --json
+tdt wiki push gate.md --slug north-gate --revision 1 --room 12
+tdt wiki legend 47 north-gate --room 12
+tdt wiki share north-gate --room 12
+tdt wiki unshare north-gate --room 12
+tdt calendar show --room 12 --json
+tdt calendar advance --room 12
+tdt calendar advance 3d --room 12
+tdt calendar event event.json --room 12
+tdt calendar set-time date.json --room 12
+```
+
+A push without a slug creates a new private page. To edit it, pass its slug and the revision you read. A stale save exits with 5. Review the latest page and reconcile your draft before retrying. `wiki update SLUG FILE` accepts fields such as `{"revision":2,"folderId":null,"title":"New title"}`. `wiki list` shows pages and folders. Use `folder-update`, `folder-delete`, `delete`, `from-reference` and `legend MAP_ID --clear` to organize them. Sharing a page and showing its map are independent actions.
+
+An advance moves one segment by default. `2s` moves two segments and `3d` moves three whole days, preserving the segment. Each command posts one time change. Month and segment start at 0, day starts at 1. Use `{"year":1,"month":0,"day":4,"segment":0}` for a date or `{"name":"Eclipse","year":1,"month":0,"day":4,"hidden":true}` for an event. `calendar update FILE` saves the entire `calendar` object including its revision.
+
+### Music, dice and tables
+
+```sh
+tdt room set --music on --room 12
+tdt music upload battle.mp3 --room 12
+tdt playlist create "Boss Fight" --room 12
+tdt playlist update 3 tracks.json --room 12
+tdt music list --room 12
+tdt music play "Boss Fight" --room 12
+tdt music pause --room 12
+tdt music resume --room 12
+tdt music stop --room 12
+tdt roll "2d6+3" --private --room 12
+tdt roll "1d20" --invisible --room 12
+tdt roll --history --room 12
+tdt table list --room 12
+tdt table show system:toybox TABLE_ID --room 12
+tdt table roll system:toybox TABLE_ID --modifier -1 --visibility reveal --room 12
+```
+
+`tracks.json` can set `{"trackIds":[20,22,21]}` in playback order. Every ID must be an audio track in this room. An invalid ID cancels the entire edit, including a rename. Play by exact title, filename or playlist name. Use `--track ID` or `--playlist ID` when names overlap. `music tags ID FILE` edits metadata. `music playback FILE` takes `{"trackId":20,"playing":true,"position":0,"repeat":"all","shuffle":false,"playlistId":3}`. Position is in seconds. The server advances CLI playback, including repeat and shuffle, without a GM browser. Files with unreadable durations fall back to browser-controlled advancement. Both `music` and `playlist` support `delete`.
+
+Dice rolls are public by default. `--private` hides the result and `--invisible` also hides the roll notice. `roll --file FILE` takes a game roll object for system-specific options. Matching follow-ups inherit visibility from the original roll. Omit visibility flags and fields when continuing a roll. For tables use the set and table IDs from `table list`. The default `public` posts a generic notice and lets GMs see the result. `private` names the table in the notice, `invisible` sends no notice and `reveal` shares the result.
+
+### Gear and group sheets
+
+```sh
+tdt item list --room 12
+tdt item create gear.json --room 12
+tdt item copy-to room:12:rope --room 12 --to-room 14
+tdt group show --room 12 --json
+tdt group update group.json --room 12
+tdt hireling create hireling.json --room 12
+tdt asset create ship.json --room 12
+tdt obligation create debt.json --room 12
+```
+
+Use a `listKey` from `item list`. A room item might be `{"listKey":"equipment","name":"Rope","cost":"1"}`. `item update ID FILE` replaces a room item and can change its ID. `customise` copies a system item and retires the original. If a matching room item already exists, both entries stay unchanged and the command reports a conflict. `retire` and `restore` change its availability. `delete` removes a room entry.
+
+`item copy-to` rejects the entire batch if a destination item already exists. Use `--replace` to overwrite matching items.
+
+Use `group show` to check which collections the room offers. `group update` merges the supplied top-level state fields and preserves omitted fields. It takes `{"revision":0,"state":{"creed":"Owe nothing"}}`. `group order` takes `{"kind":"hirelings","ids":[8,2]}`. Hirelings, assets and obligations each support `list`, `show`, `create`, `update` and `delete`. Include the revision on edits to detect a conflicting change. Supply complete sheets when replacing `sheet`. Hirelings and assets also support `portrait` and `clear-portrait`.
+
+| File | Example input |
+| --- | --- |
+| `hireling.json` | `{"name":"Brann","sheet":{}}` |
+| `ship.json` | `{"name":"Desdemona","kind":"starship"}` |
+| `debt.json` | `{"name":"The Guild","amount":"10k","owedTo":"The Treasurer"}` |
+
+### Room rules, Library and map annotations
+
+```sh
+tdt room config --room 12 --json
+tdt room set --room 12 --rule tags=on --dice-3d on
+tdt tag set npc 8 guards "north gate" --room 12
+tdt tag list --room 12
+tdt library rename 47 "North gate" --room 12
+tdt library set 47 48 --kind map --visible on --room 12
+tdt notation add 47 mark.json --room 12
+tdt notation list 47 --room 12
+tdt notation undo 47 --room 12
+tdt room books --room 12
+tdt room archive --room 12
+tdt room restore --room 12
+```
+
+Use the optional rule IDs offered by your system. Repeat `--rule` for multiple changes. Other settings include `--dice-theme` and `--show-other-room-characters`. `tag set` replaces the tag list and `tag clear` empties it. Subjects are `npc`, `character`, `hireling` and `scene` (any Library asset).
+
+A map box uses normalized coordinates, e.g. `{"kind":"box","x":0,"y":0,"width":0.3,"height":0.4,"color":"#e53935"}`. `notation remove MAP_ID ID` deletes one mark. `notation clear MAP_ID` clears the map. Refiling a marked map requires `--discard-map-notations` if it will lose marks. `library delete ID ...` permanently removes the selected assets.
+
+For a room with supplements, `room set-books FILE` takes an object with only `configuration` and `revision` from `room books --json`. Removing modules requires an archived room and `--confirm-removal`. Review the removal first. It permanently deletes associated room content.
+
 ## Campaigns
 
 ```sh

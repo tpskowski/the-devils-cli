@@ -4,6 +4,7 @@ mod campaign;
 mod commands;
 mod config;
 mod credentials;
+mod gm;
 mod systems;
 use api::Error;
 use args::Cli;

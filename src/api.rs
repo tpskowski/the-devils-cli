@@ -63,6 +63,20 @@ pub fn clean(text: &str) -> String {
         .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect()
 }
+pub fn image_mime(path: &Path) -> Result<&'static str> {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => Ok("image/png"),
+        "jpg" | "jpeg" => Ok("image/jpeg"),
+        "webp" => Ok("image/webp"),
+        _ => Err(Error::usage("Choose a PNG, JPEG or WebP image.")),
+    }
+}
 pub fn upload(path: &Path, mime: &str) -> Result<Part> {
     let file = File::open(path)
         .map_err(|e| Error::new(1, format!("Cannot open {}: {e}", path.display())))?;
@@ -203,6 +217,19 @@ impl Api {
             };
             let problem = response.json::<Value>().unwrap_or_default();
             let message = problem["error"].as_str().unwrap_or("");
+            let hint = if status == StatusCode::FORBIDDEN
+                && message == "CLI keys cannot access this operation."
+                && path.starts_with("/rooms/")
+            {
+                "Check for GM support with tdt status and verify you are the GM in this room with tdt room list."
+            } else if status == StatusCode::CONFLICT
+                && problem["requiresConfirmation"] == true
+                && path.ends_with("/activate")
+            {
+                "Review the active encounter. Pass --yes to switch encounters."
+            } else {
+                hint
+            };
             let message = match &self.key {
                 Some(key) => message.replace(key, "[redacted]"),
                 None => message.to_owned(),
@@ -238,10 +265,13 @@ impl Api {
         self.json(res)
     }
     pub fn post(&self, path: &str, body: Value) -> Result<Value> {
-        self.json(self.request(Method::POST, path, Some(body), None)?)
+        self.send_json(Method::POST, path, Some(body))
+    }
+    pub fn send_json(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+        self.json(self.request(method, path, body, None)?)
     }
     pub fn patch(&self, path: &str, body: Value) -> Result<()> {
-        self.json(self.request(Method::PATCH, path, Some(body), None)?)?;
+        self.send_json(Method::PATCH, path, Some(body))?;
         Ok(())
     }
     pub fn delete(&self, path: &str) -> Result<()> {
