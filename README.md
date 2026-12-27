@@ -1,0 +1,53 @@
+# The Devil's CLI
+
+`tdt` is a Rust command-line client for [The Devil's Toys](https://github.com/tpskowski/the-devils-toys). Prepare a room, review a campaign before importing it, upload handouts and put a map on the table. Administrators can check and retire game systems.
+
+## Install
+
+Download a [release](https://github.com/tpskowski/the-devils-cli/releases) for your machine. Each archive contains the executable and its guides. Verify the archive against the release's `SHA256SUMS` with PowerShell's `Get-FileHash` or Linux's `sha256sum`.
+
+| Platform | Archive suffix | How to run |
+| --- | --- | --- |
+| Windows x64 | `windows-x64.zip` | Extract, then run `.\tdt.exe --help` in PowerShell |
+| Windows ARM64 | `windows-arm64.zip` | Extract, then run `.\tdt.exe --help` in PowerShell |
+| Linux x86-64 | `linux-x64.tar.gz` | Extract with `tar -xzf`, then run `./tdt --help` |
+| Linux AArch64 | `linux-arm64.tar.gz` | Extract with `tar -xzf`, then run `./tdt --help` |
+
+Put the executable in a directory on your PATH to use `tdt` anywhere. The Linux releases target glibc. Interactive login uses Windows Credential Manager or an unlocked Secret Service on Linux. Headless use is supported through environment variables.
+
+**Server requirement** — The game server needs CLI keys v1. Run `tdt status` to check compatibility. Older servers and The Devil's Tables cannot sign in a CLI. Use the URL of your game, including its port and any proxy prefix. Use HTTPS remotely. HTTP is supported on localhost and loopback IPs for development.
+
+## First session
+
+```sh
+tdt host add home https://games.example.org --use
+tdt status
+tdt auth login
+tdt auth status
+tdt room list --configurable
+```
+
+Sign in to TDT in the browser and create a named, expiring key. Paste it at the terminal's hidden prompt. Use `tdt auth login --no-browser` to print the URL instead. You can revoke a lost key from **CLI keys** in the game's sidebar. `tdt auth logout` revokes the saved key and clears it locally.
+
+Use the room ID from your list. Here the GM prepares room 12 and later reveals map 47.
+
+```sh
+tdt room config --room 12
+tdt campaign import "Sunken Abbey.devilcampaign.zip" --room 12
+tdt library list --room 12
+tdt map show 47 --room 12
+```
+
+Import pauses for review. Use `--preview` to stage the zip without applying it. The result includes a stage ID and commands for applying or discarding it. Uploading an image leaves it hidden. Showing a map or scene reveals it to the players. Clearing it leaves it visible in the Library.
+
+## Where to look next
+
+- Run `tdt help setup` offline or add `--help` to any command.
+- Read the [command guide](docs/commands.md) for room controls, safe imports, scripting and administration. In release archives this file is named `commands.md`.
+- Run `tdt docs gm/campaigns --text` for the running server's guide or `tdt docs admin/systems --open` to use your browser.
+
+## Development
+
+Install stable Rust and run `cargo test --locked` and `cargo build --release --locked`. The executable is in `target/release`. The Linux Secret Service dependency builds its D-Bus library from source and needs a C compiler and pkg-config. No TDT checkout is needed for compilation or the Rust tests.
+
+GitHub Actions tests and packages each platform on pushes to main and pull requests. A version tag matching Cargo.toml, such as `v0.1.0`, publishes the four archives and checksums only after all builds pass. The initial v0.1.0 and versions with a prerelease suffix are marked as prereleases.

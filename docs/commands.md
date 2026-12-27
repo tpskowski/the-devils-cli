@@ -1,0 +1,104 @@
+# Using tdt
+
+Run `tdt <command> --help` for all flags. In these examples, replace room 12, media 47 and the example system ID with values from your server.
+
+## Hosts and sign-in
+
+```sh
+tdt host add local http://localhost:4000 --use
+tdt host add home https://games.example.org
+tdt host list
+tdt host use home
+tdt status --host local
+tdt auth login
+tdt auth status
+tdt auth logout
+tdt host remove home
+```
+
+The command-line `--host` override wins over `TDT_HOST`, then the active name. The active connection is marked with an asterisk. A URL override and a named connection have separate saved credentials. A key is specific to its connection and normalized URL. Removing a host forgets the local credential. To revoke it on the server, log out first or use the browser's CLI keys page.
+
+Settings live in `%APPDATA%\tdt` on Windows or `$XDG_CONFIG_HOME/tdt` (normally `~/.config/tdt`) on Linux. Override the directory with `TDT_CONFIG_DIR`. Only host settings and key-presence markers live there. Use `tdt auth login --key-stdin` to pipe a key from a secret manager into the OS credential store.
+
+The host applies the account and room permissions for each operation. A GM can be a player in another room. A server admin accessing another GM's private content must add `--view-private` to that command. This acknowledges viewing private material and grants no new permissions. A temporary browser elevation never applies to a CLI key.
+
+## Prepare and run a room
+
+```sh
+tdt status
+tdt room create "Friday Night" --system toybox
+tdt room list
+tdt room list --configurable
+tdt room show --room 12
+tdt room config --room 12
+tdt room set --room 12 --calendar on --music off --wiki on --map-notation on
+tdt library upload pier.png --kind map --room 12
+tdt library upload handout.md --kind reference --room 12
+tdt library list --room 12
+tdt library reveal 48 --room 12
+tdt library hide 48 --room 12
+tdt map show 47 --room 12
+tdt map clear --room 12
+tdt scene show 49 --room 12
+tdt scene clear --room 12
+```
+
+`toybox` is the test fixture. Pick an offered ID from `status` on your own host. Joined rooms and configurable rooms can differ. Use `room show` for a joined room's roster and `room config` to see available features. `room set` also takes `--theme <id>` and only sends fields you specify. The Library accepts PNG, JPEG and WebP. Only references accept Markdown. See `tdt docs gm/room-config --open`.
+
+## Campaigns
+
+```sh
+tdt campaign import abbey.devilcampaign.zip --room 12 --preview
+tdt campaign apply STAGE_ID --room 12 --policy skip
+tdt campaign discard OTHER_STAGE_ID --room 12
+tdt campaign export --room 12 --out friday.devilcampaign.zip
+tdt room create --from-campaign abbey.devilcampaign.zip
+```
+
+Use the stage ID returned by preview on the same server and room. Choose apply or discard. Staging uses temporary storage and expires according to the server's policy. An ordinary import combines staging and confirmation. Declining discards the stage. A refusal can leave the stage available for retry. After a network interruption check the room before trying again.
+
+The default conflict policy is `skip`. `--policy replace` prefers incoming content and `--policy add` requests another copy. TDT's import history and per-kind rules decide which records can change. Even with `skip`, a re-import can update material the room hasn't edited. Review required books, which may be enabled permanently. Only use `--take-room-settings` when you want the campaign's room name, switches, calendar and shared group settings.
+
+Creating a room from a bundle takes its settings in one step, with no preview. Supply `--system` for a system-neutral bundle. An export may contain private Wiki pages, so keep it private. Export refuses to overwrite an existing file unless you pass `--force`. Use TDT's server backup procedure for full recovery.
+
+## Automation
+
+Supply `TDT_HOST` as the full URL and `TDT_KEY` through a trusted secret manager. The CLI refuses to send an environment key to a different host. Avoid passing keys in command arguments.
+
+```powershell
+$env:TDT_HOST = 'https://games.example.org'
+# TDT_KEY is already set by the job's secret manager.
+$preview = tdt campaign import abbey.devilcampaign.zip --room 12 --preview --json | ConvertFrom-Json
+if ($LASTEXITCODE -eq 0) { $preview.stage }
+```
+
+```bash
+export TDT_HOST=https://games.example.org
+# TDT_KEY is already set by the job's secret manager.
+tdt room list --configurable --json
+tdt campaign import abbey.devilcampaign.zip --room 12 --preview --json
+```
+
+JSON goes to stdout. Errors go to stderr. A preview reports `blocked` if the bundle cannot be applied. For unattended confirmation use `--yes` only after reviewing the target and changes. It also accepts required book additions. A missing prompt response never implies consent.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Local file or other failure |
+| 2 | Usage, setup or confirmation required |
+| 3 | Authentication or credential store problem |
+| 4 | Access denied or resource unavailable |
+| 5 | Validation or conflict |
+| 6 | Connection, server or protocol failure |
+
+## Server administration
+
+```sh
+tdt admin system list
+tdt admin system updates
+tdt admin system retire toybox
+tdt admin system restore toybox
+tdt docs admin/operating --text
+```
+
+Checking updates never installs them. Retirement stops offering a system for new rooms. Existing rooms keep working. Use the game UI for system installation and the host's operating tools for backups and recovery.

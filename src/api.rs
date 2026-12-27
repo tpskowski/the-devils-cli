@@ -1,0 +1,262 @@
+use reqwest::{
+    Method,
+    blocking::{
+        Client, Response,
+        multipart::{Form, Part},
+    },
+    redirect,
+};
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    io::{self, Write},
+    path::Path,
+    time::Duration,
+};
+
+#[derive(Debug)]
+pub struct Error {
+    pub code: u8,
+    pub message: String,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+impl Error {
+    pub fn new(code: u8, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+    pub fn usage(message: impl Into<String>) -> Self {
+        Self::new(2, message)
+    }
+    pub fn auth(message: impl Into<String>) -> Self {
+        Self::new(3, message)
+    }
+}
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Self::new(1, e.to_string())
+    }
+}
+pub struct Output {
+    pub text: String,
+    pub data: Value,
+}
+impl Output {
+    pub fn new(text: impl Into<String>, data: Value) -> Self {
+        Self {
+            text: text.into(),
+            data,
+        }
+    }
+    pub fn message(text: impl Into<String>) -> Self {
+        Self::new(text, json!({"ok":true}))
+    }
+}
+
+// Host-provided names and guide text must not control the terminal.
+pub fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+pub fn upload(path: &Path, mime: &str) -> Result<Part> {
+    let file = File::open(path)
+        .map_err(|e| Error::new(1, format!("Cannot open {}: {e}", path.display())))?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(Error::usage("Select a regular file."));
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::usage("File name must be UTF-8."))?;
+    Part::reader_with_length(file, meta.len())
+        .file_name(name.to_owned())
+        .mime_str(mime)
+        .map_err(|_| Error::usage("Unsupported file type."))
+}
+
+pub struct Api {
+    pub base: String,
+    client: Client,
+    pub key: Option<String>,
+    pub view_private: bool,
+}
+impl Api {
+    pub fn new(base: String) -> Result<Self> {
+        let client = Client::builder()
+            .redirect(redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(|e| Error::new(6, e.to_string()))?;
+        Ok(Self {
+            base,
+            client,
+            key: None,
+            view_private: false,
+        })
+    }
+    fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        form: Option<Form>,
+    ) -> Result<Response> {
+        let writing = method != Method::GET;
+        let mut request = self
+            .client
+            .request(method, format!("{}/api{}", self.base, path));
+        if let Some(key) = &self.key {
+            request = request.bearer_auth(key);
+            if self.view_private {
+                request = request.header("X-TDT-View-Private", "1");
+            }
+        }
+        if let Some(value) = body {
+            request = request.json(&value);
+        }
+        if form.is_some() || path.ends_with("/export") || path.ends_with("/apply") {
+            request = request.timeout(Duration::from_secs(3600));
+        }
+        if let Some(form) = form {
+            request = request.multipart(form);
+        }
+        let response = request.send().map_err(|e| {
+            let msg = if writing && !e.is_connect() {
+                " The result is uncertain. Check the destination before retrying."
+            } else {
+                ""
+            };
+            Error::new(
+                6,
+                format!(
+                    "Cannot reach {}: {}.{msg}",
+                    self.base,
+                    if e.is_timeout() {
+                        "timed out"
+                    } else if e.is_connect() {
+                        "check the address, network and TLS certificate"
+                    } else {
+                        "request failed"
+                    }
+                ),
+            )
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            let (code, hint) = match status.as_u16() {
+                301..=399 => (
+                    6,
+                    "Redirect refused. Set the final game URL with tdt host add.",
+                ),
+                401 => (3, "Run tdt auth login or check TDT_KEY."),
+                403 | 404 => (
+                    4,
+                    if path.contains("/campaign/") {
+                        "Check tdt room list --configurable. A stage may have expired or been applied."
+                    } else if path.starts_with("/admin/") {
+                        "A server admin account is required. See tdt docs admin/systems."
+                    } else {
+                        "Check the room ID and your access with tdt room list."
+                    },
+                ),
+                413 => (
+                    5,
+                    "Check proxy and server upload limits. See tdt docs gm/campaigns for splitting a bundle.",
+                ),
+                400..=499 => (
+                    5,
+                    if path.contains("campaign") {
+                        "See tdt docs gm/campaigns."
+                    } else {
+                        ""
+                    },
+                ),
+                _ => (
+                    6,
+                    if writing {
+                        "Check the destination before retrying."
+                    } else {
+                        "Check the server and proxy."
+                    },
+                ),
+            };
+            let problem = response.json::<Value>().unwrap_or_default();
+            let message = problem["error"].as_str().unwrap_or("");
+            let message = match &self.key {
+                Some(key) => message.replace(key, "[redacted]"),
+                None => message.to_owned(),
+            };
+            return Err(Error::new(
+                code,
+                format!("{} ({status}) {message} {hint}", self.base),
+            ));
+        }
+        Ok(response)
+    }
+    fn json(&self, res: Response) -> Result<Value> {
+        if res.status().as_u16() == 204 {
+            return Ok(Value::Null);
+        }
+        res.json().map_err(|_|Error::new(6,format!("Expected JSON from {}. Check the game URL and proxy. Verify any write before retrying.",self.base)))
+    }
+    pub fn get(&self, path: &str) -> Result<Value> {
+        self.json(self.request(Method::GET, path, None, None)?)
+    }
+    pub fn post(&self, path: &str, body: Value) -> Result<Value> {
+        self.json(self.request(Method::POST, path, Some(body), None)?)
+    }
+    pub fn patch(&self, path: &str, body: Value) -> Result<()> {
+        self.json(self.request(Method::PATCH, path, Some(body), None)?)?;
+        Ok(())
+    }
+    pub fn delete(&self, path: &str) -> Result<()> {
+        self.json(self.request(Method::DELETE, path, None, None)?)?;
+        Ok(())
+    }
+    pub fn send_form(&self, path: &str, form: Form) -> Result<Value> {
+        self.json(self.request(Method::POST, path, None, Some(form))?)
+    }
+    pub fn export(&self, room: u64, out: &Path, force: bool) -> Result<u64> {
+        if out.exists() && !force {
+            return Err(Error::usage(
+                "Output already exists. Choose another --out or use --force.",
+            ));
+        }
+        let parent = out
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        let mut res = self.request(
+            Method::GET,
+            &format!("/rooms/{room}/campaign/export"),
+            None,
+            None,
+        )?;
+        if !res
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|t| t.starts_with("application/zip"))
+        {
+            return Err(Error::new(
+                6,
+                "Expected a campaign zip. Check the game URL and proxy.",
+            ));
+        }
+        let bytes = io::copy(&mut res, &mut temp)?;
+        temp.flush()?;
+        if force {
+            temp.persist(out)
+        } else {
+            temp.persist_noclobber(out)
+        }
+        .map_err(|e| e.error)?;
+        Ok(bytes)
+    }
+}
