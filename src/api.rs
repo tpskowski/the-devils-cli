@@ -1,5 +1,5 @@
 use reqwest::{
-    Method,
+    Method, StatusCode,
     blocking::{
         Client, Response,
         multipart::{Form, Part},
@@ -9,7 +9,7 @@ use reqwest::{
 use serde_json::{Value, json};
 use std::{
     fs::File,
-    io::{self, Write},
+    io::{self, BufReader, Seek, Write},
     path::Path,
     time::Duration,
 };
@@ -205,7 +205,14 @@ impl Api {
         res.json().map_err(|_|Error::new(6,format!("Expected JSON from {}. Check the game URL and proxy. Verify any write before retrying.",self.base)))
     }
     pub fn get(&self, path: &str) -> Result<Value> {
-        self.json(self.request(Method::GET, path, None, None)?)
+        let res = self.request(Method::GET, path, None, None)?;
+        if res.status() != StatusCode::OK {
+            return Err(Error::new(
+                6,
+                "Expected a complete HTTP 200 response from TDT.",
+            ));
+        }
+        self.json(res)
     }
     pub fn post(&self, path: &str, body: Value) -> Result<Value> {
         self.json(self.request(Method::POST, path, Some(body), None)?)
@@ -215,7 +222,13 @@ impl Api {
         Ok(())
     }
     pub fn delete(&self, path: &str) -> Result<()> {
-        self.json(self.request(Method::DELETE, path, None, None)?)?;
+        let res = self.request(Method::DELETE, path, None, None)?;
+        if res.status() != StatusCode::NO_CONTENT {
+            return Err(Error::new(
+                6,
+                "TDT did not confirm deletion. Check the server before retrying.",
+            ));
+        }
         Ok(())
     }
     pub fn send_form(&self, path: &str, form: Form) -> Result<Value> {
@@ -238,19 +251,23 @@ impl Api {
             None,
             None,
         )?;
-        if !res
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|t| t.starts_with("application/zip"))
+        if res.status() != StatusCode::OK
+            || res.headers().contains_key("content-range")
+            || !res
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.split(';').next())
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/zip"))
         {
             return Err(Error::new(
                 6,
-                "Expected a campaign zip. Check the game URL and proxy.",
+                "Expected a complete campaign zip. Check the game URL and proxy.",
             ));
         }
         let bytes = io::copy(&mut res, &mut temp)?;
         temp.flush()?;
+        validate_export(temp.as_file_mut())?;
         if force {
             temp.persist(out)
         } else {
@@ -259,4 +276,35 @@ impl Api {
         .map_err(|e| e.error)?;
         Ok(bytes)
     }
+}
+
+// Read each entry to EOF so the ZIP reader checks its CRC. Keep large media
+// on disk and never extract host-provided paths onto the user's machine.
+fn validate_export(file: &mut File) -> Result<()> {
+    let invalid = || {
+        Error::new(
+            6,
+            "Incomplete or invalid TDT campaign archive. Output file unchanged.",
+        )
+    };
+    file.rewind()?;
+    let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|_| invalid())?;
+    let manifest = zip.index_for_name("manifest.json").ok_or_else(invalid)?;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).map_err(|_| invalid())?;
+        if index == manifest {
+            #[derive(serde::Deserialize)]
+            struct Manifest {
+                app: String,
+            }
+            let metadata: Manifest =
+                serde_json::from_reader(BufReader::new(entry)).map_err(|_| invalid())?;
+            if metadata.app != "devils-toys-campaign" {
+                return Err(invalid());
+            }
+        } else if io::copy(&mut entry, &mut io::sink()).map_err(|_| invalid())? != entry.size() {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }

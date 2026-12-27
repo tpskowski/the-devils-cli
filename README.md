@@ -15,7 +15,9 @@ Download a [release](https://github.com/tpskowski/the-devils-cli/releases) for y
 
 Put the executable in a directory on your PATH to use `tdt` anywhere. The Linux releases target glibc. Interactive login uses Windows Credential Manager or an unlocked Secret Service on Linux. Headless use is supported through environment variables.
 
-**Server requirement** — The game server needs CLI keys v1. Run `tdt status` to check compatibility. Older servers and The Devil's Tables cannot sign in a CLI. Use the URL of your game, including its port and any proxy prefix. Use HTTPS remotely. HTTP is supported on localhost and loopback IPs for development.
+**Server requirement** — The game server needs CLI keys v1. Run `tdt status` to check compatibility. Older servers and The Devil's Tables cannot sign in a CLI. Use HTTPS remotely. HTTP is supported on localhost and loopback IPs for development.
+
+Include the port and any proxy prefix in the game API address. TDT's browser pages require a root address. If the API has a prefix, use `tdt host add home https://proxy.example.org/game --web-url https://games.example.org --use` with the web address of that same game. See [proxy setup](docs/commands.md#proxy-setup).
 
 ## First session
 
@@ -50,4 +52,4 @@ Import pauses for review. Use `--preview` to stage the zip without applying it. 
 
 Install stable Rust and run `cargo test --locked` and `cargo build --release --locked`. The executable is in `target/release`. The Linux Secret Service dependency builds its D-Bus library from source and needs a C compiler and pkg-config. No TDT checkout is needed for compilation or the Rust tests.
 
-GitHub Actions tests and packages each platform on pushes to main and pull requests. A version tag matching Cargo.toml, such as `v0.1.0`, publishes the four archives and checksums only after all builds pass. The initial v0.1.0 and versions with a prerelease suffix are marked as prereleases.
+GitHub Actions tests and packages each platform on pushes to main and pull requests. It runs the packaged Linux x64 binary against a pinned TDT revision with temporary accounts and rooms. Update the commit in the integration job when adopting a new server contract. A version tag matching Cargo.toml, such as `v0.1.0`, publishes the four archives and checksums only after all builds and the integration test pass. The initial v0.1.0 and versions with a prerelease suffix are marked as prereleases.

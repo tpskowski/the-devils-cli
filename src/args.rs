@@ -90,8 +90,10 @@ pub const SETUP: &str = "Connect to the game URL you use in the browser (not The
   tdt auth status
   tdt room list --configurable
 
-Use HTTPS, or local HTTP on localhost or a loopback address. Include the proxy
-base path if needed. For local development try http://localhost:10666.
+Use HTTPS, or local HTTP on localhost or a loopback address. For local
+development try http://localhost:10666. If the API has a proxy prefix,
+specify the game's root web address for browser login and guides:
+  tdt host add home https://proxy.example.org/game --web-url https://games.example.org --use
 If status reports an older host, check the URL and update TDT for CLI keys.
 Create a named key on the CLI keys page and paste it at the hidden prompt.
 Windows uses Credential Manager. Linux needs an unlocked Secret Service.
@@ -104,6 +106,9 @@ pub enum Host {
     Add {
         name: String,
         url: String,
+        /// Root URL of this game's browser UI if the API uses a proxy prefix
+        #[arg(long)]
+        web_url: Option<String>,
         #[arg(long)]
         r#use: bool,
     },
@@ -209,7 +214,7 @@ pub enum Kind {
 }
 
 #[derive(Args)]
-pub struct Apply {
+pub struct ApplyOptions {
     #[command(flatten)]
     pub target: Target,
     /// Conflict policy. Import history still applies
@@ -234,13 +239,13 @@ pub enum Campaign {
         #[arg(long,conflicts_with_all=["yes","take_room_settings","policy"])]
         preview: bool,
         #[command(flatten)]
-        apply: Apply,
+        apply: ApplyOptions,
     },
     /// Review and apply a saved stage (GM/admin). See tdt docs gm/campaigns
     Apply {
         stage: String,
         #[command(flatten)]
-        apply: Apply,
+        apply: ApplyOptions,
     },
     /// Delete an unused stage without changing the room
     Discard {

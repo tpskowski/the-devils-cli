@@ -1,6 +1,6 @@
 use crate::{
     api::{Api, Error, Output, Result, clean, upload},
-    args::{Apply, Campaign},
+    args::{ApplyOptions, Campaign},
     commands::{choice, confirm, field, interactive, rows},
 };
 use reqwest::blocking::multipart::Form;
@@ -103,7 +103,19 @@ pub fn tallies(data: &Value) -> String {
     out.join("\n")
 }
 
-pub fn run(api: &Api, op: Campaign, json_mode: bool) -> Result<Output> {
+// Keep a named connection named. A raw URL has a separate saved credential.
+fn host_argument(host: &str) -> String {
+    if host
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"-_.:/".contains(&c))
+    {
+        return host.to_owned();
+    }
+    let quote = if cfg!(windows) { "''" } else { "'\\''" };
+    format!("'{}'", host.replace('\'', quote))
+}
+
+pub fn run(api: &Api, host: &str, op: Campaign, json_mode: bool) -> Result<Output> {
     let (data, apply, preview, room) = match op {
         Campaign::Export { target, out, force } => {
             if !json_mode {
@@ -142,11 +154,12 @@ pub fn run(api: &Api, op: Campaign, json_mode: bool) -> Result<Output> {
             (api.get(&path)?, apply, false, room)
         }
     };
-    apply_stage(api, apply, preview, json_mode, data, room)
+    apply_stage(api, host, apply, preview, json_mode, data, room)
 }
 fn apply_stage(
     api: &Api,
-    opts: Apply,
+    host: &str,
+    opts: ApplyOptions,
     preview: bool,
     json_mode: bool,
     data: Value,
@@ -159,9 +172,17 @@ fn apply_stage(
         .ok_or_else(|| Error::new(6, "Missing stage ID."))?
         .to_owned();
     let path = stage_path(id, &token)?;
-    let resume = format!("tdt campaign apply {token} --room {id}");
-    let discard = format!("tdt campaign discard {token} --room {id}");
     let policy = choice(&opts.policy);
+    let mut destination = format!("{token} --host {} --room {id}", host_argument(host));
+    if api.view_private {
+        destination.push_str(" --view-private");
+    }
+    // Never carry --yes over to a retry. The stage or room may have changed.
+    let mut resume = format!("tdt campaign apply {destination} --policy {policy}");
+    if opts.take_room_settings {
+        resume.push_str(" --take-room-settings");
+    }
+    let discard = format!("tdt campaign discard {destination}");
     let mut data = data;
     if let Some(actual) = data["bytes"]["byPolicy"][&policy].as_u64() {
         data["bytes"]["incoming"] = json!(actual);
@@ -183,7 +204,8 @@ fn apply_stage(
             .unwrap_or_default();
         return Ok(Output::new(
             format!("{summary}{reason}\nRoom unchanged. On this host:\n  {resume}\n  {discard}"),
-            json!({"host":api.base,"room":id,"stage":token,"blocked":blocked,"preview":data}),
+            json!({"host":api.base,"room":id,"stage":token,"blocked":blocked,"preview":data,
+                   "applyCommand":resume,"discardCommand":discard}),
         ));
     }
     if let Some(reason) = blocked {

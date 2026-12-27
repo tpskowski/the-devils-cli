@@ -76,9 +76,38 @@ jobs:
           path: release/*
           if-no-files-found: error
 
+  integration:
+    name: Test packaged CLI against TDT
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: tpskowski/the-devils-toys
+          # Update this pin when adopting changes to the game API or test harness.
+          ref: 01921c96f1f6cfeb92ecbdeb3d30b2bf2c84cead
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace @devils-toys/server
+      - uses: actions/download-artifact@v7
+        with:
+          name: tdt-linux-x64
+          path: package
+      - name: Run GM, player and admin scenarios on a disposable game server
+        env:
+          HOST: 127.0.0.1
+        run: |
+          tar -xzf package/tdt-*-linux-x64.tar.gz -C package
+          node scripts/cli-integration.mjs ./package/tdt
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: build
+    needs: [build, integration]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -22,6 +22,21 @@ Settings live in `%APPDATA%\tdt` on Windows or `$XDG_CONFIG_HOME/tdt` (normally 
 
 The host applies the account and room permissions for each operation. A GM can be a player in another room. A server admin accessing another GM's private content must add `--view-private` to that command. This acknowledges viewing private material and grants no new permissions. A temporary browser elevation never applies to a CLI key.
 
+Login verifies the account before replacing a saved key. Logout removes the local credential even if the server cannot confirm revocation. If that happens, open **CLI keys** in the game and revoke the key there.
+
+### Proxy setup
+
+Use the address immediately before `/api` as the host. For a server at `https://proxy.example.org/game/api/status` whose browser UI runs at `https://games.example.org/`, use these commands.
+
+```sh
+tdt host add proxied https://proxy.example.org/game --web-url https://games.example.org --use
+tdt status
+tdt auth login
+tdt docs gm/campaigns --open
+```
+
+Use the root address of the same game for `--web-url`. It controls browser links only. The CLI sends API requests and keys to the configured host. If you omit the web address on a prefixed connection, create your key manually from the game's sidebar and paste it into the hidden login prompt. Use `tdt docs gm/campaigns --text` for guides. TDT's browser UI requires a root deployment.
+
 ## Prepare and run a room
 
 ```sh
@@ -49,17 +64,19 @@ tdt scene clear --room 12
 
 ```sh
 tdt campaign import abbey.devilcampaign.zip --room 12 --preview
-tdt campaign apply STAGE_ID --room 12 --policy skip
-tdt campaign discard OTHER_STAGE_ID --room 12
+tdt campaign apply STAGE_ID --host home --room 12 --policy skip
+tdt campaign discard OTHER_STAGE_ID --host home --room 12
 tdt campaign export --room 12 --out friday.devilcampaign.zip
 tdt room create --from-campaign abbey.devilcampaign.zip
 ```
 
 Use the stage ID returned by preview on the same server and room. Choose apply or discard. Staging uses temporary storage and expires according to the server's policy. An ordinary import combines staging and confirmation. Declining discards the stage. A refusal can leave the stage available for retry. After a network interruption check the room before trying again.
 
+The suggested commands include the selected host and any `--view-private` acknowledgement. Retry commands keep the conflict policy and `--take-room-settings` choice and ask for confirmation again. JSON previews include `applyCommand` and `discardCommand` for reference. Scripts should pass the structured `stage` and `room` values as arguments.
+
 The default conflict policy is `skip`. `--policy replace` prefers incoming content and `--policy add` requests another copy. TDT's import history and per-kind rules decide which records can change. Even with `skip`, a re-import can update material the room hasn't edited. Review required books, which may be enabled permanently. Only use `--take-room-settings` when you want the campaign's room name, switches, calendar and shared group settings.
 
-Creating a room from a bundle takes its settings in one step, with no preview. Supply `--system` for a system-neutral bundle. An export may contain private Wiki pages, so keep it private. Export refuses to overwrite an existing file unless you pass `--force`. Use TDT's server backup procedure for full recovery.
+Creating a room from a bundle takes its settings in one step, with no preview. Supply `--system` for a system-neutral bundle. An export may contain private Wiki pages, so keep it private. Export refuses to overwrite an existing file unless you pass `--force`. It checks the complete ZIP, campaign manifest and entry checksums before replacing the file. Use TDT's server backup procedure for full recovery.
 
 ## Automation
 

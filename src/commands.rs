@@ -65,7 +65,6 @@ pub fn run(cli: Cli) -> Result<Output> {
             if !matches!(guide, "gm" | "admin" | "tables" | "player") || !valid_slug(page) {
                 return Err(Error::usage("Use a guide or page such as gm/campaigns."));
             }
-            let url = format!("{}/help/{topic}", api.base);
             if text {
                 let guides = api.get("/help")?;
                 let p = rows(&guides, "guides")?
@@ -78,6 +77,10 @@ pub fn run(cli: Cli) -> Result<Output> {
                     })?;
                 Ok(Output::new(field(p, "markdown"), p.clone()))
             } else {
+                let web = target.web_url.ok_or_else(|| Error::usage(
+                    "TDT browser pages require a root URL. Set --web-url with tdt host add or use tdt docs <topic> --text."
+                ))?;
+                let url = format!("{web}/help/{topic}");
                 if open {
                     open::that_detached(&url)
                         .map_err(|_| Error::new(1, format!("Open {url} in your browser.")))?;
@@ -86,7 +89,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             }
         }
         Command::Room(op) => room(&api, op, cli.json),
-        Command::Campaign(op) => crate::campaign::run(&api, op, cli.json),
+        Command::Campaign(op) => crate::campaign::run(&api, target.selector(), op, cli.json),
         Command::Library(op) => library(&api, op),
         Command::Map(op) => display(&api, "map", op),
         Command::Scene(op) => display(&api, "scene", op),

@@ -18,6 +18,8 @@ use std::{
 pub struct Hosts {
     active: Option<String>,
     hosts: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    web_urls: BTreeMap<String, String>,
 }
 fn config_file() -> Result<PathBuf> {
     let root = env::var_os("TDT_CONFIG_DIR")
@@ -59,6 +61,16 @@ pub fn normalize(raw: &str) -> Result<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+fn web_root(raw: &str) -> Result<String> {
+    let url = normalize(raw)?;
+    if !Url::parse(&url).is_ok_and(|u| u.path() == "/") {
+        return Err(Error::usage(
+            "Use a root address for --web-url, e.g. https://games.example.org",
+        ));
+    }
+    Ok(url)
+}
+
 impl Hosts {
     pub fn read() -> Result<Self> {
         let path = config_file()?;
@@ -80,7 +92,12 @@ impl Hosts {
     }
     pub fn manage(mut self, op: Host) -> Result<Output> {
         let msg = match op {
-            Host::Add { name, url, r#use } => {
+            Host::Add {
+                name,
+                url,
+                web_url,
+                r#use,
+            } => {
                 if name.is_empty()
                     || name.starts_with('-')
                     || !name
@@ -97,6 +114,9 @@ impl Hosts {
                     ));
                 }
                 let url = normalize(&url)?;
+                if let Some(web_url) = web_url {
+                    self.web_urls.insert(name.clone(), web_root(&web_url)?);
+                }
                 self.hosts.insert(name.clone(), url.clone());
                 if r#use {
                     self.active = Some(name.clone());
@@ -119,6 +139,7 @@ impl Hosts {
                     self.active = None;
                 }
                 let target = Connection {
+                    web_url: self.web_urls.remove(&name),
                     name: Some(name.clone()),
                     base: url,
                     env_key: None,
@@ -134,12 +155,16 @@ impl Hosts {
                     .iter()
                     .map(|(name, url)| {
                         format!(
-                            "{} {name}  {url}",
+                            "{} {name}  {url}{}",
                             if self.active.as_ref() == Some(name) {
                                 "*"
                             } else {
                                 " "
-                            }
+                            },
+                            self.web_urls
+                                .get(name)
+                                .map(|u| format!("  web {u}"))
+                                .unwrap_or_default()
                         )
                     })
                     .collect::<Vec<_>>();
@@ -183,7 +208,12 @@ impl Hosts {
                 "TDT_KEY requires TDT_HOST set to the same full game URL. Refusing to send this key.",
             ));
         }
+        let web_url = match name.as_ref().and_then(|n| self.web_urls.get(n)) {
+            Some(web) => Some(web_root(web)?),
+            None => web_root(&base).ok(),
+        };
         Ok(Connection {
+            web_url,
             name,
             base,
             env_key,
@@ -203,9 +233,14 @@ fn key_error(_: keyring::Error) -> Error {
 pub struct Connection {
     name: Option<String>,
     pub base: String,
+    pub web_url: Option<String>,
     env_key: Option<String>,
 }
 impl Connection {
+    pub fn selector(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.base)
+    }
+
     fn entry(&self) -> Result<Entry> {
         let identity = format!("{}\n{}", self.name.as_deref().unwrap_or(""), self.base);
         let hash = format!("{:x}", Sha256::digest(identity));
@@ -249,7 +284,11 @@ impl Connection {
         validate(&self.entry()?.get_password().map_err(key_error)?)
     }
     pub fn auth(&self, op: Auth, mut api: Api, json_mode: bool) -> Result<Output> {
-        let page = format!("{}/account/cli-keys", self.base);
+        let page = self
+            .web_url
+            .as_ref()
+            .map(|web| format!("{web}/account/cli-keys"));
+        let location = page.as_deref().unwrap_or("CLI keys in the game sidebar");
         match op {
             Auth::Login {
                 no_browser,
@@ -279,20 +318,24 @@ impl Connection {
                     if json_mode || !io::stdin().is_terminal() {
                         return Err(Error::usage("Use --key-stdin for non-interactive login."));
                     }
-                    eprintln!("Create a personal key at {page}");
-                    if !no_browser {
-                        let _ = open::that_detached(&page);
+                    eprintln!("Create a personal key at {location} for {}", self.base);
+                    if page.is_none() {
+                        eprintln!(
+                            "This API uses a path prefix. Use tdt host add with --web-url for browser links."
+                        );
+                    } else if !no_browser && let Some(url) = &page {
+                        let _ = open::that_detached(url);
                     }
                     rpassword::prompt_password("Paste CLI key (hidden): ")?
                 };
                 let key = validate(input.trim())?;
                 api.key = Some(key.clone());
-                let me = api.get("/me")?;
+                let verified = identity(&self.base, api.get("/me")?)?;
                 let marker = self.marker()?;
                 fs::create_dir_all(marker.parent().unwrap())?;
                 self.entry()?.set_password(&key).map_err(key_error)?;
                 fs::write(marker, b"")?;
-                identity(&self.base, me)
+                Ok(verified)
             }
             Auth::Status => {
                 api.key = Some(self.key()?);
@@ -301,7 +344,7 @@ impl Connection {
             Auth::Logout => {
                 if self.env_key.is_some() {
                     return Err(Error::usage(format!(
-                        "Unset TDT_KEY and revoke the environment key at {page}."
+                        "Unset TDT_KEY and revoke the environment key at {location}."
                     )));
                 }
                 api.key = Some(self.key()?);
@@ -310,7 +353,9 @@ impl Connection {
                 remote.map_err(|e| {
                     Error::new(
                         e.code,
-                        format!("Forgot local key. Remote revocation unconfirmed. Check {page}."),
+                        format!(
+                            "Forgot local key. Remote revocation unconfirmed. Check {location}."
+                        ),
                     )
                 })?;
                 Ok(Output::message("Revoked and removed the saved key."))
@@ -331,16 +376,22 @@ fn validate(s: &str) -> Result<String> {
 }
 fn identity(base: &str, me: serde_json::Value) -> Result<Output> {
     let account = &me["account"];
+    let invalid = || Error::auth("Expected a signed-in TDT account.");
     let user = account["username"]
         .as_str()
-        .ok_or_else(|| Error::auth("Expected a signed-in TDT account."))?;
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(invalid)?;
+    let role = account["role"]
+        .as_str()
+        .filter(|role| matches!(*role, "admin" | "gm" | "player"))
+        .ok_or_else(invalid)?;
+    if !account["id"].as_u64().is_some_and(|id| id > 0)
+        || account["isAdmin"].as_bool() != Some(role == "admin")
+    {
+        return Err(invalid());
+    }
     Ok(Output::new(
-        format!(
-            "{} · {} ({})",
-            base,
-            user,
-            account["role"].as_str().unwrap_or("?")
-        ),
+        format!("{base} · {user} ({role})"),
         json!({"host":base,"account":account}),
     ))
 }

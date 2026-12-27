@@ -26,6 +26,7 @@ fn help_and_setup_work_offline() {
     for args in [
         &["help", "setup"][..],
         &["campaign", "import", "--help"],
+        &["campaign", "apply", "--help"],
         &["room", "set", "--help"],
         &["admin", "system", "--help"],
     ] {
@@ -95,36 +96,90 @@ fn named_profiles_and_base_paths() {
         "add",
         "a",
         "https://GAME.example.org/prefix/",
+        "--web-url",
+        "https://play.example.org/",
         "--use",
     ]);
     execute(&["host", "add", "b", "http://[::1]:4000"]);
     assert_eq!(
         execute(&["docs", "gm/campaigns"])["url"],
-        "https://game.example.org/prefix/help/gm/campaigns"
+        "https://play.example.org/help/gm/campaigns"
     );
     assert_eq!(
         execute(&["docs", "--host", "b"])["url"],
         "http://[::1]:4000/help/gm"
     );
     assert_eq!(execute(&["host", "list"])["active"], "a");
+    assert_eq!(
+        execute(&["host", "list"])["hosts"]["a"],
+        "https://game.example.org/prefix"
+    );
+    assert_eq!(execute(&["host", "remove", "a"])["web_urls"], Value::Null);
     execute(&["host", "use", "b"]);
     assert_eq!(execute(&["host", "remove", "b"])["active"], Value::Null);
 }
 
-fn serve(reply: &'static str) -> (String, std::thread::JoinHandle<String>) {
+#[test]
+fn prefixed_api_does_not_invent_a_browser_route() {
+    let out = run(
+        &["docs", "gm", "--host", "https://example.org/proxy"],
+        None,
+        2,
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--web-url"));
+    for web in [
+        "https://example.org/prefix",
+        "http://example.org",
+        "https://foo:pass@example.org",
+    ] {
+        run(
+            &[
+                "host",
+                "add",
+                "a",
+                "https://example.org/api-prefix",
+                "--web-url",
+                web,
+            ],
+            None,
+            2,
+        );
+    }
+    let (base, server) = serve(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"guides\":[{\"id\":\"gm\",\"pages\":[{\"slug\":\"overview\",\"markdown\":\"GM guide\"}]}]}",
+    );
+    let guide = run(&["docs", "gm", "--text"], Some(&base), 0);
+    assert!(server.join().unwrap().starts_with("GET /game/api/help "));
+    assert_eq!(String::from_utf8_lossy(&guide.stdout).trim(), "GM guide");
+}
+
+fn serve(reply: &str) -> (String, std::thread::JoinHandle<String>) {
+    serve_many(vec![reply.as_bytes().to_vec()])
+}
+
+fn json_response(body: Value) -> Vec<u8> {
+    format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{body}")
+        .into_bytes()
+}
+
+fn serve_many(replies: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/game", listener.local_addr().unwrap());
     let h = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut request = Vec::new();
-        let mut buf = [0; 4096];
-        while !request.windows(4).any(|s| s == b"\r\n\r\n") {
-            let size = stream.read(&mut buf).unwrap();
-            assert_ne!(size, 0);
-            request.extend_from_slice(&buf[..size]);
+        let mut requests = String::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 4096];
+            while !request.windows(4).any(|s| s == b"\r\n\r\n") {
+                let size = stream.read(&mut buf).unwrap();
+                assert_ne!(size, 0);
+                request.extend_from_slice(&buf[..size]);
+            }
+            stream.write_all(&reply).unwrap();
+            requests.push_str(&String::from_utf8(request).unwrap());
         }
-        stream.write_all(reply.as_bytes()).unwrap();
-        String::from_utf8(request).unwrap()
+        requests
     });
     (url, h)
 }
@@ -190,4 +245,153 @@ fn incomplete_download_does_not_replace_existing_file() {
     );
     server.join().unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"keep");
+}
+
+#[test]
+fn invalid_exports_never_replace_a_good_file() {
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+    let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    writer.start_file("manifest.json", options).unwrap();
+    writer
+        .write_all(br#"{"app":"devils-toys-campaign"}"#)
+        .unwrap();
+    writer.start_file("map.png", options).unwrap();
+    writer.write_all(b"sample map").unwrap();
+    let valid = writer.finish().unwrap().into_inner();
+    let mut corrupt = valid.clone();
+    let offset = corrupt
+        .windows(10)
+        .position(|w| w == b"sample map")
+        .unwrap();
+    corrupt[offset] ^= 1;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("room.zip");
+    std::fs::write(&path, b"keep").unwrap();
+    for (status, extra, bytes, expected) in [
+        ("206 Partial Content", "", "PK..".as_bytes(), 6),
+        ("206 Partial Content", "", valid.as_slice(), 6),
+        (
+            "200 OK",
+            "Content-Range: bytes 0-3/999\r\n",
+            valid.as_slice(),
+            6,
+        ),
+        ("200 OK", "", "not a zip".as_bytes(), 6),
+        ("200 OK", "", corrupt.as_slice(), 6),
+        ("200 OK", "", valid.as_slice(), 0),
+    ] {
+        let mut reply = format!("HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/zip\r\n{extra}Content-Length: {}\r\n\r\n",bytes.len()).into_bytes();
+        reply.extend_from_slice(bytes);
+        let (base, server) = serve_many(vec![reply]);
+        run(
+            &[
+                "campaign",
+                "export",
+                "--room",
+                "2",
+                "--out",
+                path.to_str().unwrap(),
+                "--force",
+            ],
+            Some(&base),
+            expected,
+        );
+        server.join().unwrap();
+        let wanted: &[u8] = if expected == 0 { &valid } else { b"keep" };
+        assert_eq!(std::fs::read(&path).unwrap(), wanted);
+    }
+}
+
+const STAGE: &str = "12345678-1234-1234-1234-123456789abc";
+
+#[test]
+fn retry_commands_preserve_destination_and_choices_but_require_fresh_confirmation() {
+    let (base, server) = serve_many(vec![
+        json_response(json!({"room":{"name":"Friday"}})),
+        json_response(json!({"token":STAGE,"kinds":[],"guessed":[],"warnings":[],
+            "bytes":{"byPolicy":{"replace":1234},"remaining":10}})),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_tdt"));
+    cli.env("TDT_HOST", &base)
+        .env("TDT_CONFIG_DIR", dir.path())
+        .env("TDT_KEY", format!("tdt_{}", "A".repeat(43)));
+    let added = cli
+        .args(["host", "add", "secondary", &base])
+        .output()
+        .unwrap();
+    assert!(added.status.success());
+    let out = Command::new(env!("CARGO_BIN_EXE_tdt"))
+        .env("TDT_CONFIG_DIR", dir.path())
+        .env("TDT_HOST", &base)
+        .env("TDT_KEY", format!("tdt_{}", "A".repeat(43)))
+        .args([
+            "campaign",
+            "apply",
+            STAGE,
+            "--room",
+            "42",
+            "--host",
+            "secondary",
+            "--view-private",
+            "--policy",
+            "replace",
+            "--take-room-settings",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{out:?}");
+    let msg = String::from_utf8(out.stderr).unwrap();
+    let destination = format!("{STAGE} --host secondary --room 42 --view-private");
+    assert!(msg.contains(&format!(
+        "tdt campaign apply {destination} --policy replace --take-room-settings"
+    )));
+    assert!(msg.contains(&format!("tdt campaign discard {destination}")));
+    assert!(!msg.contains("--yes"));
+    assert_eq!(
+        server
+            .join()
+            .unwrap()
+            .to_ascii_lowercase()
+            .matches("x-tdt-view-private: 1")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn invalid_identity_cannot_be_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, server) = serve_many(vec![
+        json_response(json!({"cli":{"version":1,"auth":["key"]},"initialized":true})),
+        json_response(json!({"account":{"username":"partial"}})),
+    ]);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_tdt"))
+        .env("TDT_CONFIG_DIR", dir.path())
+        .env("TDT_HOST", &base)
+        .env_remove("TDT_KEY")
+        .args(["auth", "login", "--key-stdin", "--json"])
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(cmd.stdin.take().unwrap(), "tdt_{}", "A".repeat(43)).unwrap();
+    let out = cmd.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("signed-in TDT account"));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    server.join().unwrap();
+}
+
+#[test]
+fn deletion_requires_204_even_when_the_body_is_json() {
+    let (base, server) = serve_many(vec![json_response(json!({"error":"revocation failed"}))]);
+    run(
+        &["campaign", "discard", STAGE, "--room", "12"],
+        Some(&base),
+        6,
+    );
+    server.join().unwrap();
 }
