@@ -4,6 +4,7 @@ mod campaign;
 mod commands;
 mod config;
 mod credentials;
+mod systems;
 use api::Error;
 use args::Cli;
 use clap::Parser;
@@ -33,12 +34,17 @@ fn main() -> ExitCode {
 
 fn report(err: Error, json: bool) -> ExitCode {
     if json {
-        eprintln!(
-            "{}",
-            serde_json::json!({"error":err.message,"exit":err.code})
-        );
+        let mut problem = serde_json::json!({"error":err.message,"exit":err.code});
+        if let Some(change) = err.change {
+            problem["code"] = "breaking_system_change".into();
+            problem["change"] = serde_json::json!(change);
+        }
+        eprintln!("{problem}");
     } else {
         eprintln!("tdt: {}", api::clean(&err.message));
+        if let Some(change) = err.change {
+            eprintln!("{}", api::clean(&change.review()));
+        }
     }
     ExitCode::from(err.code)
 }

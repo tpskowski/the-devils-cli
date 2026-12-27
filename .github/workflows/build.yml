@@ -86,7 +86,7 @@ jobs:
         with:
           repository: tpskowski/the-devils-toys
           # Update this pin when adopting changes to the game API or test harness.
-          ref: 01921c96f1f6cfeb92ecbdeb3d30b2bf2c84cead
+          ref: fa46737e641c42701299abef6ea35ae5761208b0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -104,6 +104,7 @@ jobs:
         run: |
           tar -xzf package/tdt-*-linux-x64.tar.gz -C package
           node scripts/cli-integration.mjs ./package/tdt
+          node scripts/cli-systems.mjs ./package/tdt
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
@@ -122,6 +123,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          V020_NOTES: |
+            **Headless game system installs and updates**
+
+            Use an admin key on a running TDT server with [CLI keys](https://github.com/tpskowski/the-devils-toys/pull/103) and [system installs](https://github.com/tpskowski/the-devils-toys/pull/105). Run `tdt status` and look for **system installs supported**, then confirm the account with `tdt auth status`.
+
+            - Install a local bundle with `tdt admin system install ./example.devilsystem.zip`. You can also use `--repo owner/repo --ref main` or `--catalog example`.
+            - Check versions with `tdt admin system updates`. Apply a newer version with `tdt admin system update example`.
+            - Breaking replacements stop before writing. Review the release notes and retry with `--acknowledge-breaking FINGERPRINT`. A changed release needs a new review.
+
+            Choose the Windows or Linux archive for your CPU. Each includes setup instructions and a command guide. Verify downloads against SHA256SUMS. If upgrading from v0.1.0, follow the saved login migration in the README.
           V011_NOTES: |
             **Security update for saved logins**
 
@@ -134,6 +145,7 @@ jobs:
           args=()
           notes="Choose the archive for your operating system and CPU. The CLI requires a TDT game server with CLI keys enabled. See the README for setup and compatibility."
           case "$GITHUB_REF_NAME" in
+            v0.2.0) args+=(--prerelease); notes="$V020_NOTES" ;;
             v0.1.1) args+=(--prerelease); notes="$V011_NOTES" ;;
             v0.1.0|*-*) args+=(--prerelease) ;;
           esac

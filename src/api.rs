@@ -18,6 +18,7 @@ use std::{
 pub struct Error {
     pub code: u8,
     pub message: String,
+    pub change: Option<Box<crate::systems::BreakingChange>>,
 }
 pub type Result<T> = std::result::Result<T, Error>;
 impl Error {
@@ -25,6 +26,7 @@ impl Error {
         Self {
             code,
             message: message.into(),
+            change: None,
         }
     }
     pub fn usage(message: impl Into<String>) -> Self {
@@ -121,6 +123,8 @@ impl Api {
         }
         if form.is_some() || path.ends_with("/export") || path.ends_with("/apply") {
             request = request.timeout(Duration::from_secs(3600));
+        } else if path.starts_with("/admin/systems/") {
+            request = request.timeout(Duration::from_secs(240));
         }
         if let Some(form) = form {
             request = request.multipart(form);
@@ -154,12 +158,22 @@ impl Api {
                     "Redirect refused. Set the final game URL with tdt host add.",
                 ),
                 401 => (3, "Run tdt auth login or check TDT_KEY."),
+                403 if path.starts_with("/admin/systems") => (
+                    4,
+                    "Check the admin role and server support for this CLI operation. See tdt docs admin/systems.",
+                ),
+                404 if path.starts_with("/admin/systems") => (
+                    4,
+                    "Check tdt admin system list or tdt admin system catalog and the server version.",
+                ),
+                413 if path.starts_with("/admin/systems") => (
+                    5,
+                    "Check the proxy upload limit and DEVILS_TOYS_SYSTEM_LIMIT_MB.",
+                ),
                 403 | 404 => (
                     4,
                     if path.contains("/campaign/") {
                         "Check tdt room list --configurable. A stage may have expired or been applied."
-                    } else if path.starts_with("/admin/") {
-                        "A server admin account is required. See tdt docs admin/systems."
                     } else {
                         "Check the room ID and your access with tdt room list."
                     },
@@ -172,6 +186,8 @@ impl Api {
                     5,
                     if path.contains("campaign") {
                         "See tdt docs gm/campaigns."
+                    } else if path.starts_with("/admin/systems") {
+                        "See tdt docs admin/systems."
                     } else {
                         ""
                     },
@@ -191,10 +207,17 @@ impl Api {
                 Some(key) => message.replace(key, "[redacted]"),
                 None => message.to_owned(),
             };
-            return Err(Error::new(
-                code,
-                format!("{} ({status}) {message} {hint}", self.base),
-            ));
+            let mut error = Error::new(code, format!("{} ({status}) {message} {hint}", self.base));
+            if status == StatusCode::CONFLICT
+                && path.starts_with("/admin/systems")
+                && problem["code"] == "breaking_system_change"
+            {
+                error.change = Some(Box::new(crate::systems::BreakingChange::parse(
+                    &problem["change"],
+                    self.key.as_deref(),
+                )?));
+            }
+            return Err(error);
         }
         Ok(response)
     }

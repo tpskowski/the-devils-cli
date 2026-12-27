@@ -146,4 +146,6 @@ For automation, keep results on stdout and prompts, progress and diagnostics on 
 3. **Run the table.** Add Library, scene and map commands. Verify visibility in a connected player's browser. Exercise one account as GM in one room and player in another, plus an admin who never joined either.
 4. **Operate and release.** Add system inventory, updates, retirement and restoration. Verify a GM is refused. Run the packaged executable through the quickstart, parse JSON in a script, check help examples and resolve guide links against TDT's help payload.
 
-**Next candidates** are invitations and membership, NPCs and encounter activation, calendar, playlists, Wiki and system installation with TDT's existing breaking-release acknowledgement. Keep server startup, backups and locked-out account recovery in the existing host tools. A GM should be able to complete the first-session example before expanding the command set.
+5. **Install systems (v0.2.0).** Support file, repository and catalogue installs and updates by ID. Exercise TDT's breaking-release acknowledgement, file and registry preservation on failure, and updates with existing rooms.
+
+**Next candidates** are invitations and membership, NPCs and encounter activation, calendar, playlists and Wiki. Keep server startup, backups and locked-out account recovery in the existing host tools. A GM should be able to complete the first-session example before expanding the command set.

@@ -1,6 +1,6 @@
 # The Devil's CLI
 
-`tdt` is a Rust command-line client for [The Devil's Toys](https://github.com/tpskowski/the-devils-toys). Prepare a room, review a campaign before importing it, upload handouts and put a map on the table. Administrators can check and retire game systems.
+`tdt` is a Rust command-line client for [The Devil's Toys](https://github.com/tpskowski/the-devils-toys). Prepare a room, review a campaign before importing it, upload handouts and put a map on the table. Administrators can install, update and retire game systems.
 
 ## Install
 
@@ -44,6 +44,19 @@ tdt map show 47 --room 12
 
 Import pauses for review. Use `--preview` to stage the zip without applying it. The result includes a stage ID and commands for applying or discarding it. Uploading an image leaves it hidden. Showing a map or scene reveals it to the players. Clearing it leaves it visible in the Library.
 
+## Install or update a game system
+
+With an admin key, run `tdt status` and look for **system installs supported**. Check the account with `tdt auth status`. The game server must stay running. For example, to install from the server's catalogue and later check for an update, replace `example` with your system ID.
+
+```sh
+tdt admin system catalog
+tdt admin system install --catalog example
+tdt admin system updates
+tdt admin system update example
+```
+
+Install can replace an existing system immediately. A breaking replacement stops for review and prints release notes and a fingerprint. See the [admin commands](docs/commands.md#server-administration) for ZIPs, repositories, unattended jobs and safe retries.
+
 ## Where to look next
 
 - Run `tdt help setup` offline or add `--help` to any command.
@@ -54,4 +67,4 @@ Import pauses for review. Use `--preview` to stage the zip without applying it. 
 
 Install stable Rust and run `cargo test --locked` and `cargo build --release --locked`. The executable is in `target/release`. The Linux Secret Service dependency builds its D-Bus library from source and needs a C compiler and pkg-config. No TDT checkout is needed for compilation or the Rust tests.
 
-GitHub Actions tests and packages each platform on pushes to main and pull requests. It runs the packaged Linux x64 binary against a pinned TDT revision with temporary accounts and rooms. Update the commit in the integration job when adopting a new server contract. A version tag matching Cargo.toml publishes the four archives and checksums only after all builds and the integration test pass. Versions v0.1.0, v0.1.1 and versions with a prerelease suffix are marked as prereleases.
+GitHub Actions tests and packages each platform on pushes to main and pull requests. It runs the packaged Linux x64 binary against a pinned TDT revision with temporary accounts, rooms and system releases. Update the commit in the integration job when adopting a new server contract. A version tag matching Cargo.toml publishes the four archives and checksums only after all builds and integration tests pass. Versions v0.1.0, v0.1.1, v0.2.0 and versions with a prerelease suffix are marked as prereleases.

@@ -41,7 +41,9 @@ pub fn run(cli: Cli) -> Result<Output> {
             } else {
                 "first-run setup required"
             };
-            let keys = if s["cli"]["version"] == 1 {
+            let keys = if s["cli"]["version"] == 1 && s["cli"]["systemInstall"] == true {
+                "CLI v1 · system installs supported"
+            } else if s["cli"]["version"] == 1 {
                 "CLI v1"
             } else {
                 "CLI support missing. Check the game URL or upgrade TDT."
@@ -381,6 +383,13 @@ fn display(api: &Api, kind: &str, op: Display) -> Result<Output> {
 }
 fn system(api: &Api, op: System, json_mode: bool) -> Result<Output> {
     match op {
+        System::Catalog => crate::systems::catalog(api),
+        System::Install(options) => crate::systems::install(api, options),
+        System::Update {
+            system,
+            reinstall,
+            review,
+        } => crate::systems::update(api, &system, reinstall, review),
         System::List | System::Updates => {
             let updates = matches!(op, System::Updates);
             let data = api.get(if updates {

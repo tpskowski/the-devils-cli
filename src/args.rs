@@ -301,10 +301,10 @@ pub enum Display {
 }
 #[derive(Subcommand)]
 pub enum Admin {
-    /// Inspect systems and change new-room availability. See tdt docs admin/systems
+    /// Install, update or manage systems as an admin. See tdt docs admin/systems
     #[command(
         subcommand,
-        after_help = "Example: tdt admin system list\nGuide: tdt docs admin/systems"
+        after_help = "Examples:\n  tdt admin system catalog\n  tdt admin system install --catalog example\n  tdt admin system updates\n  tdt admin system update example\nGuide: tdt docs admin/systems"
     )]
     System(System),
 }
@@ -312,8 +312,28 @@ pub enum Admin {
 pub enum System {
     /// List installed systems, versions and room counts
     List,
+    /// List the IDs and sources in the server's configured catalogue
+    Catalog,
+    /// Install or replace a system immediately from a file, repository or catalogue
+    #[command(
+        after_help = "Examples:\n  tdt admin system install example.devilsystem.zip\n  tdt admin system install --repo owner/repo --ref main\n  tdt admin system install --catalog example\nRequires a running game server and admin key. A breaking change stops for review. See tdt docs admin/systems."
+    )]
+    Install(InstallSystem),
     /// Check available versions without installing anything
     Updates,
+    /// Apply a newer release from the installed repository and ref
+    #[command(
+        after_help = "Example: tdt admin system update example --json\nRuns without prompts. Replace a file installation with another install. See tdt docs admin/systems."
+    )]
+    Update {
+        /// Installed ID from tdt admin system list
+        system: String,
+        /// Also allow a differing version, including a possible downgrade
+        #[arg(long)]
+        reinstall: bool,
+        #[command(flatten)]
+        review: ReleaseReview,
+    },
     /// Stop offering a system for new rooms. Existing rooms keep working
     Retire {
         system: String,
@@ -322,4 +342,29 @@ pub enum System {
     },
     /// Offer a retired system for new rooms again
     Restore { system: String },
+}
+
+#[derive(Args)]
+#[command(group(clap::ArgGroup::new("source").required(true).args(["bundle", "repo", "catalog"])))]
+pub struct InstallSystem {
+    /// Local .devilsystem.zip to upload
+    pub bundle: Option<PathBuf>,
+    /// GitHub repository in owner/repo form
+    #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub repo: Option<String>,
+    /// Branch, tag or commit for --repo (defaults to main)
+    #[arg(long = "ref", value_name = "REF", requires = "repo", conflicts_with_all = ["bundle", "catalog"], value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub git_ref: Option<String>,
+    /// ID from tdt admin system catalog
+    #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub catalog: Option<String>,
+    #[command(flatten)]
+    pub review: ReleaseReview,
+}
+
+#[derive(Args)]
+pub struct ReleaseReview {
+    /// Fingerprint from the refused command, after reviewing its release notes
+    #[arg(long, value_name = "FINGERPRINT", value_parser = crate::systems::fingerprint)]
+    pub acknowledge_breaking: Option<String>,
 }

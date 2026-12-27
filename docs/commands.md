@@ -114,12 +114,64 @@ JSON goes to stdout. Errors go to stderr. A preview reports `blocked` if the bun
 
 ## Server administration
 
+Use a server admin key. Keep the game server running during installation and updates. The server handles validation, compatibility checks, file replacement and registry changes. No restart or direct access to its data directory is needed.
+
+For automation, inject `TDT_KEY` from a secret manager and set `TDT_HOST` to the full deployment URL. For a native game on this machine, the default address is `http://127.0.0.1:4000`. For a container that publishes port 4000 on host port 8400, use `http://127.0.0.1:8400` from the host. Use HTTPS for remote access. Loopback inside a container points to that container.
+
+Check the destination and admin account before making changes. System installs require a server with [TDT #105](https://github.com/tpskowski/the-devils-toys/pull/105). Look for **system installs supported** in `tdt status`, or `cli.systemInstall` in JSON.
+
 ```sh
+tdt status
+tdt auth status
 tdt admin system list
+tdt admin system catalog
+```
+
+### Install or replace
+
+Choose one source. Install runs immediately and can replace an existing system with the same ID. The ZIP lives on the CLI machine. The server downloads repository and catalogue entries using its repository allowlist. The default repository ref is `main`.
+
+```sh
+tdt admin system install ./example.devilsystem.zip
+tdt admin system install --repo owner/repo --ref release/next
+tdt admin system install --catalog example
+```
+
+### Check and apply updates
+
+```sh
 tdt admin system updates
+tdt admin system update example --json
+```
+
+`updates` only checks versions. `update` uses the installed ID's saved repository and ref. It applies a newer release under the same version rules as the Systems page. With `--json`, a successful write reports `system.id`, `system.version` and `replaced` on stdout. If nothing was installed, inspect `update.state`. These states exit successfully without writing.
+
+| State | Next step |
+| --- | --- |
+| `current` | Already up to date. |
+| `differs` | The available version may be older. After review, use `tdt admin system update example --reinstall` to allow replacement. |
+| `pinned` | Use `install --repo` with a new ref to change the pinned commit. |
+| `unsourced` | Install a new ZIP to replace the file installation. |
+| `unknown` | Check the installed and upstream version information. |
+
+An unreachable upstream exits with code 6. Check the ref and server allowlist. If a connection drops during a write, check the installed version before retrying.
+
+### Review a breaking release
+
+Install and update never prompt. A breaking replacement stops before writing and exits with code 5. With `--json`, stderr contains `code: "breaking_system_change"` and a `change` object. Review the system ID, versions and `change.notes`. Supply the reviewed `change.fingerprint` to the same command, for example
+
+```sh
+tdt admin system update example --acknowledge-breaking "$REVIEWED_FINGERPRINT" --json
+```
+
+Never automatically approve the latest fingerprint. If the version, breaking flag or release notes change, review the new release before retrying. See `tdt docs admin/systems --text` for the server guide.
+
+### Availability
+
+```sh
 tdt admin system retire toybox
 tdt admin system restore toybox
 tdt docs admin/operating --text
 ```
 
-Checking updates never installs them. Retirement stops offering a system for new rooms. Existing rooms keep working. Use the game UI for system installation and the host's operating tools for backups and recovery.
+Retirement stops offering a system for new rooms. Existing rooms keep working. Use the host's operating tools for backups and recovery.

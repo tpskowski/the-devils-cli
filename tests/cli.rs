@@ -14,7 +14,7 @@ fn run(args: &[&str], base: Option<&str>, expected: i32) -> Output {
             .env("TDT_KEY", format!("tdt_{}", "A".repeat(43)));
     }
     let out = cmd.args(args).output().unwrap();
-    assert_eq!(out.status.code(), Some(expected), "{out:?}");
+    assert_eq!(out.status.code(), Some(expected), "{args:?}: {out:?}");
     for stream in [&out.stdout, &out.stderr] {
         assert!(!String::from_utf8_lossy(stream).contains("tdt_AAAA"));
     }
@@ -29,6 +29,8 @@ fn help_and_setup_work_offline() {
         &["campaign", "apply", "--help"],
         &["room", "set", "--help"],
         &["admin", "system", "--help"],
+        &["admin", "system", "install", "--help"],
+        &["admin", "system", "update", "--help"],
     ] {
         let out = run(args, None, 0);
         assert!(String::from_utf8_lossy(&out.stdout).contains("tdt"));
@@ -172,6 +174,17 @@ fn serve_many(replies: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<String>
             let mut request = Vec::new();
             let mut buf = [0; 4096];
             while !request.windows(4).any(|s| s == b"\r\n\r\n") {
+                let size = stream.read(&mut buf).unwrap();
+                assert_ne!(size, 0);
+                request.extend_from_slice(&buf[..size]);
+            }
+            let start = request.windows(4).position(|s| s == b"\r\n\r\n").unwrap() + 4;
+            let length = String::from_utf8_lossy(&request[..start])
+                .to_ascii_lowercase()
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .map_or(0, |value| value.parse::<usize>().unwrap());
+            while request.len() < start + length {
                 let size = stream.read(&mut buf).unwrap();
                 assert_ne!(size, 0);
                 request.extend_from_slice(&buf[..size]);
@@ -394,4 +407,100 @@ fn deletion_requires_204_even_when_the_body_is_json() {
         6,
     );
     server.join().unwrap();
+}
+
+#[test]
+fn headless_install_requires_one_source_and_explicit_review() {
+    for invalid in [
+        &["install"][..],
+        &["install", "file.zip", "--repo", "owner/repo"],
+        &["install", "--repo", "owner/repo", "--catalog", "example"],
+        &["install", "--catalog", "example", "--ref", "main"],
+        &["install", "file.zip", "--ref", "abc"],
+        &[
+            "install",
+            "--catalog",
+            "example",
+            "--acknowledge-breaking",
+            "yes",
+        ],
+        &["update", "example", "--yes"],
+        &["update", "../bad"],
+        &[
+            "update",
+            "example",
+            "--acknowledge-breaking",
+            "not-a-fingerprint",
+        ],
+    ] {
+        run(
+            &[&["admin", "system"][..], invalid].concat(),
+            Some("http://127.0.0.1:1"),
+            2,
+        );
+    }
+}
+
+#[test]
+fn admin_review_preserves_notes_and_retries_only_the_requested_system() {
+    let token = "c".repeat(64);
+    let body = json!({"code":"breaking_system_change","error":"Review release",
+        "change":{"systemId":"example","systemName":"Example","fromVersion":"1","toVersion":"2",
+        "notes":["Back up saves.", "Check rooms."],"fingerprint":token}});
+    let (base, server) = serve_many(vec![
+        format!("HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{body}").into_bytes(),
+        json_response(json!({"system":{"id":"example","version":"2"},"replaced":true})),
+    ]);
+    let args = ["admin", "system", "update", "example", "--json"];
+    let first = run(&args, Some(&base), 5);
+    assert!(first.stdout.is_empty());
+    let refused: Value = serde_json::from_slice(&first.stderr).unwrap();
+    assert_eq!(refused["change"], body["change"]);
+    assert_eq!(refused["code"], "breaking_system_change");
+    let retry = run(
+        &[&args[..], &["--acknowledge-breaking", &token]].concat(),
+        Some(&base),
+        0,
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&retry.stdout).unwrap()["system"]["version"],
+        "2"
+    );
+    let req = server.join().unwrap();
+    assert_eq!(
+        req.matches("POST /game/api/admin/systems/example/update ")
+            .count(),
+        2
+    );
+    assert_eq!(req.matches("acknowledgeBreaking").count(), 1);
+    assert!(req.contains(&token));
+}
+
+#[test]
+fn admin_install_uses_server_sources_and_rejects_malformed_success() {
+    for (args, body) in [
+        (
+            vec!["--repo", "owner/example", "--ref", "release/test"],
+            json!({"repository":"owner/example","ref":"release/test"}),
+        ),
+        (
+            vec!["--repo", "owner/example"],
+            json!({"repository":"owner/example","ref":"main"}),
+        ),
+        (vec!["--catalog", "example"], json!({"id":"example"})),
+    ] {
+        let (base, server) =
+            serve_many(vec![json_response(json!({"error":"unexpected response"}))]);
+        run(
+            &[&["admin", "system", "install"][..], &args].concat(),
+            Some(&base),
+            6,
+        );
+        let req = server.join().unwrap();
+        assert!(req.starts_with("POST /game/api/admin/systems/import "));
+        assert_eq!(
+            serde_json::from_str::<Value>(req.split_once("\r\n\r\n").unwrap().1).unwrap(),
+            body
+        );
+    }
 }
