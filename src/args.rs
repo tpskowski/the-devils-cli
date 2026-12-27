@@ -79,6 +79,8 @@ pub enum Command {
     /// Show or clear the active scene
     #[command(subcommand)]
     Scene(Display),
+    #[command(flatten)]
+    Gm(crate::gm::Gm),
     /// Manage server-wide resources (admin account required)
     #[command(subcommand)]
     Admin(Admin),
@@ -161,6 +163,8 @@ pub enum Room {
     Show(Target),
     /// Show available and disabled sections (GM/admin). See tdt docs gm/room-config
     Config(Target),
+    #[command(flatten)]
+    Manage(crate::gm::ManageRoom),
     /// Create a room (GM/admin). A campaign creates it immediately with its settings
     #[command(
         after_help = "tdt room create \"Friday Night\" --system toybox\ntdt room create --from-campaign abbey.devilcampaign.zip\nUse --system for a system-neutral bundle. See tdt docs gm/campaigns."
@@ -194,6 +198,15 @@ pub enum Room {
         music: Option<Switch>,
         #[arg(long)]
         map_notation: Option<Switch>,
+        /// Set a system rule by ID. Repeat for multiple changes
+        #[arg(long, value_name = "ID=on|off")]
+        rule: Vec<String>,
+        #[arg(long)]
+        dice_3d: Option<Switch>,
+        #[arg(long)]
+        dice_theme: Option<String>,
+        #[arg(long)]
+        show_other_room_characters: Option<Switch>,
     },
 }
 
@@ -283,6 +296,8 @@ pub enum Library {
     Reveal(Asset),
     /// Hide an asset from players, e.g. tdt library hide 47 --room 12
     Hide(Asset),
+    #[command(flatten)]
+    Manage(crate::gm::ManageLibrary),
 }
 #[derive(Args)]
 pub struct Asset {

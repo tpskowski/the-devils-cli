@@ -1,6 +1,6 @@
 # The Devil's CLI
 
-`tdt` is a Rust command-line client for [The Devil's Toys](https://github.com/tpskowski/the-devils-toys). Prepare a room, review a campaign before importing it, upload handouts and put a map on the table. Administrators can install, update and retire game systems.
+`tdt` is a Rust command-line client for [The Devil's Toys](https://github.com/tpskowski/the-devils-toys). GMs can prepare rooms, invite players, edit sheets and notes, run encounters, control music and roll dice. Use `--json` to drive the same commands from scripts. Administrators can install, update and retire game systems.
 
 ## Install
 
@@ -44,6 +44,24 @@ tdt map show 47 --room 12
 
 Import pauses for review. Use `--preview` to stage the zip without applying it. The result includes a stage ID and commands for applying or discarding it. Uploading an image leaves it hidden. Showing a map or scene reveals it to the players. Clearing it leaves it visible in the Library.
 
+## Run a session
+
+Check for **GM commands supported** in `tdt status` and a GM role in `tdt room list`. Replace the example IDs with your own. Invitations reserve a username immediately. Keep the returned link private.
+
+```sh
+tdt player invite alice --room 12
+tdt npc create goblin.json --room 12
+tdt npc list --room 12 --json
+tdt encounter list --room 12
+tdt encounter activate 5 --room 12
+tdt calendar advance 3d --room 12
+tdt wiki push session-notes.md --room 12
+tdt music play "Boss Fight" --room 12
+tdt roll "2d6+3" --private --room 12
+```
+
+The [GM command guide](docs/commands.md#gm-commands) covers the file formats, room permissions, visibility and confirmations. New GM operations require a game server reporting `cli.gm: true` in `tdt status --json`. Existing keys gain these permissions in rooms their owners run when the server upgrades.
+
 ## Install or update a game system
 
 With an admin key, run `tdt status` and look for **system installs supported**. Check the account with `tdt auth status`. The game server must stay running. For example, to install from the server's catalogue and later check for an update, replace `example` with your system ID.
@@ -67,4 +85,4 @@ Install can replace an existing system immediately. A breaking replacement stops
 
 Install stable Rust and run `cargo test --locked` and `cargo build --release --locked`. The executable is in `target/release`. The Linux Secret Service dependency builds its D-Bus library from source and needs a C compiler and pkg-config. No TDT checkout is needed for compilation or the Rust tests.
 
-GitHub Actions tests and packages each platform on pushes to main and pull requests. It runs the packaged Linux x64 binary against a pinned TDT revision with temporary accounts, rooms and system releases. Update the commit in the integration job when adopting a new server contract. A version tag matching Cargo.toml publishes the four archives and checksums only after all builds and integration tests pass. Versions v0.1.0, v0.1.1, v0.2.0 and versions with a prerelease suffix are marked as prereleases.
+GitHub Actions tests and packages each platform on pushes to main and pull requests. It runs the packaged Linux x64 binary against TDT with temporary accounts, rooms and system releases. The integration job pins the server commit in `.github/workflows/build.yml`. Update that pin when adopting a new server contract and keep the GM scenarios in the test suite. A version tag matching Cargo.toml publishes the four archives and checksums only after all builds and integration tests pass. Versions v0.1.0, v0.1.1, v0.2.0 and versions with a prerelease suffix are marked as prereleases.

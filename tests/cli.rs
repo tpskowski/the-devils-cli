@@ -31,9 +31,145 @@ fn help_and_setup_work_offline() {
         &["admin", "system", "--help"],
         &["admin", "system", "install", "--help"],
         &["admin", "system", "update", "--help"],
+        &["player", "invite", "--help"],
+        &["encounter", "combatant", "--help"],
+        &["wiki", "push", "--help"],
+        &["character", "portrait", "--help"],
+        &["asset", "update", "--help"],
+        &["table", "roll", "--help"],
     ] {
         let out = run(args, None, 0);
         assert!(String::from_utf8_lossy(&out.stdout).contains("tdt"));
+    }
+}
+
+#[test]
+fn gm_commands_reject_invalid_targets_and_unconfirmed_changes_locally() {
+    for args in [
+        &["npc", "list"][..],
+        &["npc", "--room", "1", "list", "--room=2"],
+        &["npc", "--room=1", "delete", "4", "--room", "2", "--yes"],
+        &["npc", "show", "0", "--room", "1"],
+        &["character", "delete", "4", "--room", "1", "--json"],
+        &["library", "delete", "1", "2", "--room", "1", "--json"],
+        &["wiki", "push", "page.md", "--slug", "page", "--room", "1"],
+        &["wiki", "show", "../secrets", "--room", "1"],
+        &["calendar", "advance", "0d", "--room", "1"],
+        &["roll", "2d6", "--private", "--invisible", "--room", "1"],
+        &["table", "show", "..", "weather", "--room", "1"],
+        &["room", "set", "--rule", "tags=maybe", "--room", "1"],
+        &[
+            "music",
+            "play",
+            "--track",
+            "1",
+            "--playlist",
+            "2",
+            "--room",
+            "1",
+        ],
+    ] {
+        run(args, Some("http://localhost:1"), 2);
+    }
+}
+
+#[test]
+fn gm_writes_preserve_explicit_room_and_visibility() {
+    for (args, request, body) in [
+        (
+            &["roll", "2d6+3", "--private"][..],
+            "POST /game/api/rooms/9/rolls ",
+            json!({"expression":"2d6+3","private":true}),
+        ),
+        (
+            &["room", "set", "--rule", "tags=on", "--music", "off"],
+            "PATCH /game/api/rooms/9 ",
+            json!({"rules":{"tags":true},"musicEnabled":false}),
+        ),
+        (
+            &["encounter", "activate", "6"],
+            "POST /game/api/rooms/9/encounters/6/activate ",
+            json!({"confirm":false}),
+        ),
+        (
+            &["character", "delete", "3", "--yes"],
+            "DELETE /game/api/rooms/9/characters/3 ",
+            json!({"confirmation":"DELETE"}),
+        ),
+        (
+            &["calendar", "advance", "3d"],
+            "POST /game/api/rooms/9/calendar/advance ",
+            json!({"unit":"day","count":3}),
+        ),
+        (
+            &["tag", "set", "npc", "7", "red", "south gate"],
+            "PUT /game/api/rooms/9/tags/npc/7 ",
+            json!({"tags":["red","south gate"]}),
+        ),
+    ] {
+        let (base, server) = serve("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+        let mut args = args.to_vec();
+        args.extend(["--room", "9", "--json"]);
+        run(&args, Some(&base), 0);
+        let req = server.join().unwrap();
+        assert!(req.starts_with(request));
+        assert_eq!(
+            serde_json::from_str::<Value>(req.split_once("\r\n\r\n").unwrap().1).unwrap(),
+            body
+        );
+    }
+}
+
+#[test]
+fn wiki_markdown_uses_the_supplied_revision_without_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("notes.md");
+    std::fs::write(&file, "\u{feff}# Notes\n").unwrap();
+    let (base, server) = serve(
+        "HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{\"error\":\"Stale page\"}",
+    );
+    let out = run(
+        &[
+            "wiki",
+            "push",
+            file.to_str().unwrap(),
+            "--slug",
+            "notes",
+            "--revision",
+            "7",
+            "--room",
+            "12",
+            "--json",
+        ],
+        Some(&base),
+        5,
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Stale page"));
+    let req = server.join().unwrap();
+    assert!(req.starts_with("PUT /game/api/rooms/12/wiki/pages/notes "));
+    assert_eq!(
+        serde_json::from_str::<Value>(req.split_once("\r\n\r\n").unwrap().1).unwrap(),
+        json!({"markdown":"# Notes\n","revision":7})
+    );
+}
+
+#[test]
+fn gm_catalog_ids_and_queries_are_encoded_once() {
+    for (args, request) in [
+        (
+            &["table", "show", "system:toybox", "rain/shine?#"][..],
+            "GET /game/api/rooms/42/tables/system:toybox/rain%2Fshine%3F%23 ",
+        ),
+        (
+            &["wiki", "search", "A & B+"],
+            "GET /game/api/rooms/42/wiki/search?q=A%20%26%20B%2B ",
+        ),
+    ] {
+        let (base, server) = serve_many(vec![json_response(json!({}))]);
+        let mut args = args.to_vec();
+        args.extend(["--room", "42", "--json"]);
+        run(&args, Some(&base), 0);
+        assert!(server.join().unwrap().starts_with(request));
     }
 }
 

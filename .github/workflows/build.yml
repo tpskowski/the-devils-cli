@@ -86,8 +86,14 @@ jobs:
         with:
           repository: tpskowski/the-devils-toys
           # Update this pin when adopting changes to the game API or test harness.
-          ref: fa46737e641c42701299abef6ea35ae5761208b0
+          ref: f312f2676adda38b861c70944fed31afd2b42ae8
           persist-credentials: false
+      - name: Require the GM integration suite
+        run: |
+          grep -Fq 'await exerciseGm(' scripts/cli-integration.mjs || {
+            echo "::error::This server revision predates the GM integration suite."
+            exit 1
+          }
       - uses: actions/setup-node@v7
         with:
           node-version: 22
