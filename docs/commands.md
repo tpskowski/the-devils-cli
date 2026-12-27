@@ -18,7 +18,11 @@ tdt host remove home
 
 The command-line `--host` override wins over `TDT_HOST`, then the active name. The active connection is marked with an asterisk. A URL override and a named connection have separate saved credentials. A key is specific to its connection and normalized URL. Removing a host forgets the local credential. To revoke it on the server, log out first or use the browser's CLI keys page.
 
-Settings live in `%APPDATA%\tdt` on Windows or `$XDG_CONFIG_HOME/tdt` (normally `~/.config/tdt`) on Linux. Override the directory with `TDT_CONFIG_DIR`. Only host settings and key-presence markers live there. Use `tdt auth login --key-stdin` to pipe a key from a secret manager into the OS credential store.
+Settings live in `%APPDATA%\tdt` on Windows or `$XDG_CONFIG_HOME/tdt` (normally `~/.config/tdt`) on Linux. Override the directory with `TDT_CONFIG_DIR`. The CLI stores the verified account ID and a random reference in this directory. Only the OS credential store holds the saved key. Use `tdt auth login --key-stdin` to pipe a key from a secret manager into that store.
+
+Each configuration directory has its own logins. Copying or moving a configuration requires a fresh login at the new location. To use a different account on the same server, add another named connection or log out first. Use a distinct key for each login. Revoking a key on TDT affects every device or script using that same key.
+
+When upgrading from v0.1.0, revoke old saved keys on the game's **CLI keys** page, then create a fresh key for each configuration. The CLI cannot determine which configuration owned an earlier key and leaves those old OS entries untouched. Sign in again and check `tdt auth status`.
 
 The host applies the account and room permissions for each operation. A GM can be a player in another room. A server admin accessing another GM's private content must add `--view-private` to that command. This acknowledges viewing private material and grants no new permissions. A temporary browser elevation never applies to a CLI key.
 

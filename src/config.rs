@@ -1,12 +1,11 @@
 use crate::{
     api::{Api, Error, Output, Result},
     args::{Auth, Host},
+    credentials::Credentials,
 };
-use keyring::Entry;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -21,7 +20,7 @@ pub struct Hosts {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     web_urls: BTreeMap<String, String>,
 }
-fn config_file() -> Result<PathBuf> {
+fn config_dir() -> Result<PathBuf> {
     let root = env::var_os("TDT_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| {
@@ -35,7 +34,10 @@ fn config_file() -> Result<PathBuf> {
             .map(|p| p.join("tdt"))
         })
         .ok_or_else(|| Error::usage("Set TDT_CONFIG_DIR to a private configuration directory."))?;
-    Ok(root.join("hosts.json"))
+    Ok(root)
+}
+fn config_file() -> Result<PathBuf> {
+    Ok(config_dir()?.join("hosts.json"))
 }
 
 pub fn normalize(raw: &str) -> Result<String> {
@@ -138,15 +140,10 @@ impl Hosts {
                 if self.active.as_ref() == Some(&name) {
                     self.active = None;
                 }
-                let target = Connection {
-                    web_url: self.web_urls.remove(&name),
-                    name: Some(name.clone()),
-                    base: url,
-                    env_key: None,
-                };
-                if target.has_saved_key()? {
-                    target.forget()?;
-                }
+                self.web_urls.remove(&name);
+                let credentials = Credentials::new(&config_dir()?, Some(&name), &normalize(&url)?)?;
+                let _lock = credentials.lock()?;
+                credentials.forget()?;
                 format!("Removed {name} locally. Revoke any remaining keys on the server.")
             }
             Host::List => {
@@ -224,11 +221,6 @@ impl Hosts {
 fn unknown() -> Error {
     Error::usage("Unknown host. Run tdt host list or add a connection with tdt host add.")
 }
-fn key_error(_: keyring::Error) -> Error {
-    Error::auth(
-        "Cannot access secure credential storage. Unlock the OS credential store or use TDT_HOST and TDT_KEY. See tdt help setup.",
-    )
-}
 
 pub struct Connection {
     name: Option<String>,
@@ -241,47 +233,14 @@ impl Connection {
         self.name.as_deref().unwrap_or(&self.base)
     }
 
-    fn entry(&self) -> Result<Entry> {
-        let identity = format!("{}\n{}", self.name.as_deref().unwrap_or(""), self.base);
-        let hash = format!("{:x}", Sha256::digest(identity));
-        Entry::new("the-devils-cli", &hash).map_err(key_error)
-    }
-    // Markers contain no credentials. A host that never had a key saved
-    // can be removed even on a headless machine without a keychain.
-    fn marker(&self) -> Result<PathBuf> {
-        Ok(config_file()?.with_file_name(format!(
-            "{:x}.saved",
-            Sha256::digest(format!(
-                "{}\n{}",
-                self.name.as_deref().unwrap_or(""),
-                self.base
-            ))
-        )))
-    }
-    fn has_saved_key(&self) -> Result<bool> {
-        Ok(self.marker()?.try_exists()?)
-    }
-    fn forget(&self) -> Result<()> {
-        match self.entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(e) => return Err(key_error(e)),
-        }
-        if self.has_saved_key()? {
-            fs::remove_file(self.marker()?)?;
-        }
-        Ok(())
+    fn credentials(&self) -> Result<Credentials> {
+        Credentials::new(&config_dir()?, self.name.as_deref(), &self.base)
     }
     pub fn key(&self) -> Result<String> {
         if let Some(key) = &self.env_key {
             return validate(key);
         }
-        if !self.has_saved_key()? {
-            return Err(Error::auth(format!(
-                "No key for {}. Run tdt auth login.",
-                self.base
-            )));
-        }
-        validate(&self.entry()?.get_password().map_err(key_error)?)
+        validate(&self.credentials()?.key()?)
     }
     pub fn auth(&self, op: Auth, mut api: Api, json_mode: bool) -> Result<Output> {
         let page = self
@@ -330,16 +289,14 @@ impl Connection {
                 };
                 let key = validate(input.trim())?;
                 api.key = Some(key.clone());
-                let verified = identity(&self.base, api.get("/me")?)?;
-                let marker = self.marker()?;
-                fs::create_dir_all(marker.parent().unwrap())?;
-                self.entry()?.set_password(&key).map_err(key_error)?;
-                fs::write(marker, b"")?;
+                let (account_id, verified) = identity(&self.base, api.get("/me")?)?;
+                fs::create_dir_all(config_dir()?)?;
+                self.credentials()?.save(account_id, &key)?;
                 Ok(verified)
             }
             Auth::Status => {
                 api.key = Some(self.key()?);
-                identity(&self.base, api.get("/me")?)
+                identity(&self.base, api.get("/me")?).map(|(_, output)| output)
             }
             Auth::Logout => {
                 if self.env_key.is_some() {
@@ -347,9 +304,11 @@ impl Connection {
                         "Unset TDT_KEY and revoke the environment key at {location}."
                     )));
                 }
-                api.key = Some(self.key()?);
+                let credentials = self.credentials()?;
+                let _lock = credentials.lock()?;
+                api.key = Some(validate(&credentials.key()?)?);
                 let remote = api.delete("/cli-keys/current");
-                self.forget()?;
+                credentials.forget()?;
                 remote.map_err(|e| {
                     Error::new(
                         e.code,
@@ -374,7 +333,7 @@ fn validate(s: &str) -> Result<String> {
         Err(Error::auth("Invalid CLI key format. Run tdt auth login."))
     }
 }
-fn identity(base: &str, me: serde_json::Value) -> Result<Output> {
+fn identity(base: &str, me: serde_json::Value) -> Result<(u64, Output)> {
     let account = &me["account"];
     let invalid = || Error::auth("Expected a signed-in TDT account.");
     let user = account["username"]
@@ -385,13 +344,18 @@ fn identity(base: &str, me: serde_json::Value) -> Result<Output> {
         .as_str()
         .filter(|role| matches!(*role, "admin" | "gm" | "player"))
         .ok_or_else(invalid)?;
-    if !account["id"].as_u64().is_some_and(|id| id > 0)
-        || account["isAdmin"].as_bool() != Some(role == "admin")
-    {
+    let id = account["id"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or_else(invalid)?;
+    if account["isAdmin"].as_bool() != Some(role == "admin") {
         return Err(invalid());
     }
-    Ok(Output::new(
-        format!("{base} · {user} ({role})"),
-        json!({"host":base,"account":account}),
+    Ok((
+        id,
+        Output::new(
+            format!("{base} · {user} ({role})"),
+            json!({"host":base,"account":account}),
+        ),
     ))
 }

@@ -96,6 +96,8 @@ specify the game's root web address for browser login and guides:
   tdt host add home https://proxy.example.org/game --web-url https://games.example.org --use
 If status reports an older host, check the URL and update TDT for CLI keys.
 Create a named key on the CLI keys page and paste it at the hidden prompt.
+Upgrading from v0.1.0? Revoke old saved keys there and sign in again.
+Use a different key for each configuration directory and connection.
 Windows uses Credential Manager. Linux needs an unlocked Secret Service.
 For headless use set TDT_HOST to the full URL and supply TDT_KEY through a
 secret manager. Never put keys on the command line. See 'tdt docs gm'.";
@@ -121,7 +123,7 @@ pub enum Host {
 }
 #[derive(Subcommand)]
 pub enum Auth {
-    /// Open CLI keys and paste a personal key. See tdt help setup
+    /// Save a personal key. Log out first to change accounts. See tdt help setup
     Login {
         /// Print the key page URL instead of opening it
         #[arg(long)]

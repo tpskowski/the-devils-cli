@@ -4,6 +4,8 @@
 
 ## Install
 
+**Upgrading from v0.1.0** — Saved logins could switch accounts when configurations shared a host name and URL. Upgrade every copy of `tdt`. Revoke your old saved keys in the game's **CLI keys** page, then run `tdt auth login` with a fresh key for each configuration. Check `tdt auth status` before running commands. Environment keys are unaffected.
+
 Download a [release](https://github.com/tpskowski/the-devils-cli/releases) for your machine. Each archive contains the executable and its guides. Verify the archive against the release's `SHA256SUMS` with PowerShell's `Get-FileHash` or Linux's `sha256sum`.
 
 | Platform | Archive suffix | How to run |
@@ -52,4 +54,4 @@ Import pauses for review. Use `--preview` to stage the zip without applying it. 
 
 Install stable Rust and run `cargo test --locked` and `cargo build --release --locked`. The executable is in `target/release`. The Linux Secret Service dependency builds its D-Bus library from source and needs a C compiler and pkg-config. No TDT checkout is needed for compilation or the Rust tests.
 
-GitHub Actions tests and packages each platform on pushes to main and pull requests. It runs the packaged Linux x64 binary against a pinned TDT revision with temporary accounts and rooms. Update the commit in the integration job when adopting a new server contract. A version tag matching Cargo.toml, such as `v0.1.0`, publishes the four archives and checksums only after all builds and the integration test pass. The initial v0.1.0 and versions with a prerelease suffix are marked as prereleases.
+GitHub Actions tests and packages each platform on pushes to main and pull requests. It runs the packaged Linux x64 binary against a pinned TDT revision with temporary accounts and rooms. Update the commit in the integration job when adopting a new server contract. A version tag matching Cargo.toml publishes the four archives and checksums only after all builds and the integration test pass. Versions v0.1.0, v0.1.1 and versions with a prerelease suffix are marked as prereleases.

@@ -122,11 +122,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          V011_NOTES: |
+            **Security update for saved logins**
+
+            Older versions could use a different account when two configurations shared a connection name and URL. Upgrade all installations. Revoke old saved keys on the game's CLI keys page, then run `tdt auth login` with a new key for each configuration. Use `tdt auth status` to confirm the account. Environment keys are unaffected.
+
+            This prerelease also validates campaign exports, preserves import retry settings, and adds a separate browser URL for proxied APIs. Use a game server with CLI keys enabled.
         run: |
           test "$(find . -type f | wc -l)" -eq 4
           sha256sum *.zip *.tar.gz > SHA256SUMS
           args=()
-          if [[ "$GITHUB_REF_NAME" == "v0.1.0" || "$GITHUB_REF_NAME" == *-* ]]; then args+=(--prerelease); fi
+          notes="Choose the archive for your operating system and CPU. The CLI requires a TDT game server with CLI keys enabled. See the README for setup and compatibility."
+          case "$GITHUB_REF_NAME" in
+            v0.1.1) args+=(--prerelease); notes="$V011_NOTES" ;;
+            v0.1.0|*-*) args+=(--prerelease) ;;
+          esac
           gh release create "$GITHUB_REF_NAME" --verify-tag "${args[@]}" --title "tdt $GITHUB_REF_NAME" \
-            --notes "Choose the archive for your operating system and CPU. The CLI requires a TDT game server with CLI keys enabled. See the README for setup and compatibility." \
+            --notes "$notes" \
             *.zip *.tar.gz SHA256SUMS

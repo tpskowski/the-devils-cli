@@ -3,6 +3,7 @@ mod args;
 mod campaign;
 mod commands;
 mod config;
+mod credentials;
 use api::Error;
 use args::Cli;
 use clap::Parser;
